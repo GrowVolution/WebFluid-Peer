@@ -53,7 +53,7 @@ def create_tables(db):
 
 @pytest_asyncio.fixture(scope="session")
 async def fluid():
-    from main import prepare_fluid
+    from fluid import prepare_fluid
     from webfluid.core.ext import db
     app = prepare_fluid()
     create_tables(db)

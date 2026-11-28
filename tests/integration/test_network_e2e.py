@@ -13,7 +13,7 @@ TAKEN = set()
 LAUNCH = '''import os, sys
 sys.path.insert(0, os.getcwd())
 import wf_peering.models
-from main import prepare_fluid
+from fluid import prepare_fluid
 from webfluid.core.ext import db
 app = prepare_fluid()
 for key in db.bind_keys:
@@ -25,7 +25,7 @@ LAUNCH_TLS = '''import asyncio, os, sys
 sys.path.insert(0, os.getcwd())
 import uvicorn
 import wf_peering.models
-from main import prepare_fluid
+from fluid import prepare_fluid
 from webfluid.core.ext import db
 app = prepare_fluid()
 for key in db.bind_keys:
@@ -46,7 +46,7 @@ asyncio.run(serve())
 
 ROUTES = '''import os, sys, json
 sys.path.insert(0, os.getcwd())
-from main import prepare_fluid
+from fluid import prepare_fluid
 app = prepare_fluid()
 paths = []
 def walk(routes, prefix=""):
@@ -59,7 +59,7 @@ static = [str(prefix) for prefix in app.static_prefixes._prefixes] if hasattr(ap
 print(json.dumps({ "paths": sorted(set(paths)), "static": static }))
 '''
 
-APP_MAIN = '''from webfluid import Fluid
+APP_FACTORY = '''from webfluid import Fluid
 from fastapi.responses import Response
 
 SERVED = {"count": 0}
@@ -204,12 +204,12 @@ def app_node(base: Path, name: str, port: int, master: str, extra: dict | None =
     (root / "additives" / "__init__.py").write_text("", encoding="utf-8")
     shutil.copytree(ADDITIVE, root / "additives" / "peering",
                     ignore=shutil.ignore_patterns("tests", "keys", "__pycache__", ".git", ".idea", ".pytest_cache"))
-    (root / "fluid" / "__init__.py").write_text("", encoding="utf-8")
+    (root / "fluid" / "__init__.py").write_text(APP_FACTORY, encoding="utf-8")
     values = dict({ "PEERING_LOCATION_IPV4_URL": None }, **(extra or {}))
     lines = "".join(f"    {key} = {value!r}\n" for key, value in values.items())
     (root / "fluid" / "config.py").write_text(APP_CONFIG.format(title=name, url=f"http://127.0.0.1:{port}",
                                                                 master=master) + lines, encoding="utf-8")
-    (root / "main.py").write_text(APP_MAIN, encoding="utf-8")
+    shutil.copy(REPO / "main.py", root / "main.py")
     (root / "launch.py").write_text(LAUNCH, encoding="utf-8")
     return Node(name, root, port, True)
 

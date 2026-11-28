@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Node and application test hosts load `fluid.prepare_fluid()` through the same entry point used by migrations and deployments, including the multi-process network fixtures.
+
 ## Trusted references from the primary — 27 November 2026
 
 Follows `wf-peering` 1.0a1 § Trusted references.

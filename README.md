@@ -41,6 +41,7 @@ with an assignment of signers to operators it chooses itself.
 
 ## For developers and agents
 
+- [Node application contract](.agents/CONTRACT.md) — roles, HTTP surfaces and live queries
 - [.agents/SKILL.md](.agents/SKILL.md) — what a coding agent needs to work on this app
 - The `wf-peering` extension: `PROTOCOL.md` (wire protocol), `CONTRACT.md` (settings, building blocks)
 

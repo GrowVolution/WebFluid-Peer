@@ -11,8 +11,8 @@ it points to opens with an index of the same shape — read those first 30 lines
 the task needs.
 
 - `24-61` **Rules**
-- `62-73` **Verify**
-- `74-77` **References**
+- `62-75` **Verify**
+- `76-80` **References**
 <!-- /index -->
 
 The node is a plain WebFluid main app without Additives. Everything it shares with applications and
@@ -61,6 +61,8 @@ legal pages.
 
 ## Verify
 
+- Both the in-process and network harnesses import `prepare_fluid` from `fluid`. Test application factories live in `fluid/__init__.py`.
+
 - `python -m pytest -q -p no:cacheprovider` in `tests/` boots the peer in-process (`test_net_live.py`
   covers the live link, liveness, load, assignment and block work).
 - `PEERING_E2E=1 python -m pytest -q integration/test_network_e2e.py` in `tests/` runs a real
@@ -73,5 +75,6 @@ legal pages.
 
 ## References
 
+- [Node application contract](CONTRACT.md) — roles, entry points and protocol ownership
 - `../README.md` — running a peer, what it publishes, tests
 - The `wf-peering` extension's `CONTRACT.md` — settings, protocols, public API, trust score
