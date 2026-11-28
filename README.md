@@ -174,7 +174,7 @@ needs an explicit rebinding (`PEERING_NETWORK_ANCHOR` set to the new id).
 Every master offers the live link on its WebFluid event socket `/ws/events` and therefore needs
 `EXT_EVENTS = 1` (`app_configs/master.example.ini`); a master without it refuses to start
 (`EVENTS_REQUIRED`). Secondaries and default peers connect outbound to their master with one
-long-lived `httpx` client (`wss://` behind TLS), so a default peer behind NAT or a private address
+long-lived `httpx2` client (`wss://` behind TLS), so a default peer behind NAT or a private address
 takes part fully; it needs neither `EXT_EVENTS` nor an open port.
 
 | Role         | On the live link                                                                                             |

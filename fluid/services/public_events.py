@@ -6,7 +6,7 @@ from wf_peering.settings import settings, NET_API
 from wf_peering.utils.livesocket import Backoff, LiveError, LiveSocket
 from wf_peering.utils.netclient import NetClient, NetError
 from collections import deque
-import asyncio, httpx, secrets, time
+import asyncio, httpx2, secrets, time
 
 from ..exceptions import NetFailure
 from ..utils.clock import Clock
@@ -24,7 +24,7 @@ class PublicEventService:
     socket: LiveSocket | None = None
     session: str | None = None
     entry: str | None = None
-    _client: httpx.AsyncClient | None = None
+    _client: httpx2.AsyncClient | None = None
     _task: asyncio.Task | None = None
     _outbox: deque = deque(maxlen=OUTBOX)
     _wake: asyncio.Event | None = None
@@ -73,7 +73,7 @@ class PublicEventService:
         cls._signal()
 
     @classmethod
-    def client(cls) -> httpx.AsyncClient:
+    def client(cls) -> httpx2.AsyncClient:
         if cls._client is None or cls._client.is_closed: cls._client = LiveSocket.client()
         return cls._client
 

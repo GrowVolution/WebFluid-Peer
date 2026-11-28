@@ -69,8 +69,8 @@ async def fluid():
 
 @pytest_asyncio.fixture(scope="session")
 async def client(fluid):
-    import httpx
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=fluid), base_url="http://testserver") as c:
+    import httpx2
+    async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=fluid), base_url="http://testserver") as c:
         yield c
 
 

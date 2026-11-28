@@ -53,12 +53,12 @@ def pki(base: Path) -> tuple[Path, Path, Path]:
 
 
 def status(url: str) -> dict:
-    import httpx
+    import httpx2
     try:
-        response = httpx.get(f"{url}/api/v1/status", timeout=5, verify=str(CA["path"])) if url.startswith("https") \
-            else httpx.get(f"{url}/api/v1/status", timeout=5)
+        response = httpx2.get(f"{url}/api/v1/status", timeout=5, verify=str(CA["path"])) if url.startswith("https") \
+            else httpx2.get(f"{url}/api/v1/status", timeout=5)
         return response.json() if response.status_code == 200 else {}
-    except (httpx.HTTPError, ValueError):
+    except (httpx2.HTTPError, ValueError):
         return {}
 
 
@@ -145,12 +145,12 @@ def test_application_is_redirected_to_the_nearest_master(mesh):
 
 
 def test_block_work_goes_to_the_live_default_peer(mesh):
-    import httpx
+    import httpx2
     urls, everyone = mesh["urls"], list(mesh["nodes"].values())
     wait("app live", lambda: ((get(f"{urls['app']}/peering/api/v1/net/status") or {}).get("link") or {}).get("state")
          in ("live", "active"), everyone)
-    answer = httpx.post(f"{urls['app']}/test/event", json={ "ns": "test", "type": "test:mint", "commit": "1" * 64 },
-                        timeout=10).json()
+    answer = httpx2.post(f"{urls['app']}/test/event", json={ "ns": "test", "type": "test:mint", "commit": "1" * 64 },
+                         timeout=10).json()
     assert answer["status"] == "submitted"
     peer = status(urls["peer"])["node"]
     work = wait("block sealed with the peer's result", lambda: (lambda data: data if any(
@@ -164,7 +164,7 @@ def test_block_work_goes_to_the_live_default_peer(mesh):
 
 
 def test_forged_and_anonymous_socket_traffic_changes_nothing(mesh):
-    import httpx, ssl
+    import httpx2, ssl
     from wf_peering.protocol import live as protocol, network
     from wf_peering.protocol.signing import Signer
     from wf_peering.settings import settings
@@ -176,7 +176,7 @@ def test_forged_and_anonymous_socket_traffic_changes_nothing(mesh):
     async def probe():
         settings.allow_insecure = True
         context = ssl.create_default_context(cafile=str(CA["path"]))
-        async with httpx.AsyncClient(verify=context, trust_env=False) as client:
+        async with httpx2.AsyncClient(verify=context, trust_env=False) as client:
             async with LiveSocket.connect(client, urls["primary"]) as socket:
                 stranger = Signer.generate()
                 body = { "net": node["network"], "to": node["node"], "role": "peer", "nonce": "n" * 24,
@@ -205,13 +205,13 @@ def test_forged_and_anonymous_socket_traffic_changes_nothing(mesh):
 
 
 def test_recovery_with_a_missed_block_inactivity_and_return(mesh):
-    import httpx
+    import httpx2
     nodes, urls, everyone = mesh["nodes"], mesh["urls"], list(mesh["nodes"].values())
     peer = status(urls["peer"])["node"]
     nodes["peer"].stop()
     wait("primary sees the peer down", lambda: (roles(urls["primary"]).get("peer") or {}).get("alive") == 0, everyone)
-    answer = httpx.post(f"{urls['app']}/test/event", json={ "ns": "test", "type": "test:mint", "commit": "2" * 64 },
-                        timeout=10).json()
+    answer = httpx2.post(f"{urls['app']}/test/event", json={ "ns": "test", "type": "test:mint", "commit": "2" * 64 },
+                         timeout=10).json()
     work = wait("block computed by masters without a live peer", lambda: (lambda data: data if any(
         item["sealed"] and peer not in item["workers"] for item in data.get("recent") or []) else None)(
         live(urls["primary"]).get("work") or {}), everyone)

@@ -1,5 +1,5 @@
 from pathlib import Path
-import hashlib, httpx, json, os, pytest, shutil, time
+import hashlib, httpx2, json, os, pytest, shutil, time
 from test_network_e2e import app_node, free_port, get, legal, peer_node, wait, workspace
 
 pytestmark = pytest.mark.skipif(os.environ.get("PEERING_E2E") != "1", reason="set PEERING_E2E=1 to run the "
@@ -148,7 +148,7 @@ def test_primary_set_reaches_every_hop_and_local_sets_are_ignored(chain):
     chain["ids"] = dict(ids, net=net)
     found = converge(chain, "first primary set on every hop", FIRST)
     chain["seen"]["first"] = found["primary"]
-    answer = httpx.post(f"{urls['app']}/test/artifact", json={ "record": {
+    answer = httpx2.post(f"{urls['app']}/test/artifact", json={ "record": {
         "id": "e2e_widget", "additive": "e2e", "type": "script", "hash": hashlib.sha256(b"console.log(1)\n").hexdigest(),
         "url": "/test/selective.js", "served": True, "version": "v1"
     } }, timeout=10).json()
@@ -202,8 +202,8 @@ def test_a_secondary_cannot_author_or_relay_its_own_set(chain):
     raw = canonical({ "attestations": [forged] })
     header = network.request_header(secondary, ids["net"], ids["b"], "POST", "/api/v1/net/attest", raw,
                                     os.urandom(12).hex())
-    answer = httpx.post(f"{urls['b']}/api/v1/net/attest", content=raw, headers={ "X-WF-Net-Auth": header },
-                        timeout=10).json()
+    answer = httpx2.post(f"{urls['b']}/api/v1/net/attest", content=raw, headers={ "X-WF-Net-Auth": header },
+                         timeout=10).json()
     assert answer["results"][0]["status"] == "ROLE_NOT_ALLOWED"
     time.sleep(4)
     for name in CHAIN:

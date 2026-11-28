@@ -1,5 +1,5 @@
 from pathlib import Path
-import httpx, json, os, pytest, shutil, socket, subprocess, sys, tempfile, time
+import httpx2, json, os, pytest, shutil, socket, subprocess, sys, tempfile, time
 
 pytestmark = pytest.mark.skipif(os.environ.get("PEERING_E2E") != "1", reason="set PEERING_E2E=1 to run the "
                                                                                   "multi-process network test")
@@ -216,9 +216,9 @@ def app_node(base: Path, name: str, port: int, master: str, extra: dict | None =
 
 def get(url: str, default=None):
     try:
-        response = httpx.get(url, timeout=5)
+        response = httpx2.get(url, timeout=5)
         return response.json() if response.status_code == 200 else default
-    except (httpx.HTTPError, ValueError):
+    except (httpx2.HTTPError, ValueError):
         return default
 
 
@@ -328,8 +328,8 @@ def test_default_peer_has_no_inbound_surface(network):
     master_paths = set(json.loads(master.stdout.strip().splitlines()[-1])["paths"])
     assert { "/api/v1/net/join", "/", "/imprint", "/privacy" } <= master_paths
     urls = network["urls"]
-    assert "Primary Beispiel" in httpx.get(f"{urls['primary']}/imprint", timeout=10).text
-    assert "Secondary Beispiel" in httpx.get(f"{urls['second']}/imprint", timeout=10).text
+    assert "Primary Beispiel" in httpx2.get(f"{urls['primary']}/imprint", timeout=10).text
+    assert "Secondary Beispiel" in httpx2.get(f"{urls['second']}/imprint", timeout=10).text
     policy = get(f"{urls['second']}/api/v1/net/policy")
     assert policy["policy"]["inactive_days"] == 30
 
@@ -389,9 +389,9 @@ def test_same_subject_in_two_apps_stays_separate(network):
     nodes, urls = network["nodes"], network["urls"]
     everyone = list(nodes.values())
     for name in ("app1", "app2"):
-        answer = httpx.post(f"{urls[name]}/test/record", json={ "kind": "shop:order", "source": "shop",
-                                                                "body": { "order": name }, "subject": "acct:alice",
-                                                                "ref": "order-1" }, timeout=10).json()
+        answer = httpx2.post(f"{urls[name]}/test/record", json={ "kind": "shop:order", "source": "shop",
+                                                                 "body": { "order": name }, "subject": "acct:alice",
+                                                                 "ref": "order-1" }, timeout=10).json()
         assert answer["seq"] >= 1
 
     def separated():
@@ -412,13 +412,13 @@ def test_chain_receipts_witnessed_and_rechecked_on_another_master(network):
     from wf_peering.protocol import chain, network as protocol
     nodes, urls, ids = network["nodes"], network["urls"], network["ids"]
     everyone = list(nodes.values())
-    mint = httpx.post(f"{urls['app1']}/test/event", json={ "ns": "test", "type": "test:mint", "commit": "a" * 64 },
-                      timeout=10).json()
-    spend = httpx.post(f"{urls['app1']}/test/event", json={ "ns": "test", "type": "test:consume", "commit": "b" * 64,
-                                                            "key": "token:e2e" }, timeout=10).json()
+    mint = httpx2.post(f"{urls['app1']}/test/event", json={ "ns": "test", "type": "test:mint", "commit": "a" * 64 },
+                       timeout=10).json()
+    spend = httpx2.post(f"{urls['app1']}/test/event", json={ "ns": "test", "type": "test:consume", "commit": "b" * 64,
+                                                             "key": "token:e2e" }, timeout=10).json()
     assert mint["status"] == "submitted" and spend["status"] == "submitted"
-    again = httpx.post(f"{urls['app1']}/test/event", json={ "ns": "test", "type": "test:consume", "commit": "c" * 64,
-                                                            "key": "token:e2e" }, timeout=10).json()
+    again = httpx2.post(f"{urls['app1']}/test/event", json={ "ns": "test", "type": "test:consume", "commit": "c" * 64,
+                                                             "key": "token:e2e" }, timeout=10).json()
     assert again["status"] == "rejected" and again["reason"] == "ALREADY_CONSUMED"
     identifier = spend["event_id"]
     operators = { "org-primary": [ids["primary"]], "org-second": [ids["second"]], "org-third": [ids["third"]] }
@@ -454,8 +454,8 @@ def test_primary_outage_does_not_refound_and_recovers_without_duplicates(network
     for name in ("second", "third"):
         status = get(f"{urls[name]}/api/v1/status")
         assert status["network"] == ids["net"]
-    pending = httpx.post(f"{urls['app2']}/test/event", json={ "ns": "test", "type": "test:mint", "commit": "d" * 64 },
-                         timeout=10).json()
+    pending = httpx2.post(f"{urls['app2']}/test/event", json={ "ns": "test", "type": "test:mint", "commit": "d" * 64 },
+                          timeout=10).json()
     assert pending["status"] == "submitted"
     nodes["primary"].start()
     genesis = wait("primary back", lambda: get(f"{urls['primary']}/api/v1/net/genesis"), everyone)
@@ -476,7 +476,7 @@ def test_different_bytes_for_one_path_are_caught_by_observers(network):
     nodes, urls, ids = network["nodes"], network["urls"], network["ids"]
     everyone = list(nodes.values())
     claimed = hashlib.sha256(b"console.log(1)\n").hexdigest()
-    answer = httpx.post(f"{urls['app2']}/test/artifact", json={ "record": {
+    answer = httpx2.post(f"{urls['app2']}/test/artifact", json={ "record": {
         "id": "e2e_selective", "additive": "e2e", "type": "script", "hash": claimed, "url": "/test/selective.js",
         "served": True, "version": "v1"
     } }, timeout=10).json()
