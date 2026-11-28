@@ -131,6 +131,30 @@ async def events_request(request: Request):
 
 
 @failures
+async def live_request(request: Request):
+    from fluid.exceptions import NetFailure
+    from fluid.services import LiveService, Origin
+    from fluid.utils.network import NetworkService
+    from wf_peering.protocol import live
+    raw = await request.body()
+    body, role, key = await NetworkService.authenticate(request.headers.get("x-wf-net-auth"), "POST",
+                                                        request.url.path, raw)
+    data = NetworkService.parse(raw)
+    items = data.get("messages")
+    if set(data) != { "messages" } or not isinstance(items, list) or not 0 < len(items) <= live.MAX_FRAME_MESSAGES:
+        raise NetFailure("INVALID_BODY")
+    origin = Origin("http", body["by"], role)
+    results = []
+    for item in items:
+        if not isinstance(item, dict) or set(item) != { "hops", "message" }:
+            results.append("INVALID_ITEM")
+            continue
+        status, _ = await LiveService.accept(item["message"], item["hops"], origin)
+        results.append(status)
+    return private({ "results": results })
+
+
+@failures
 async def rotate_request(request: Request):
     from fluid.exceptions import NetFailure
     from fluid.utils.network import NetworkService
@@ -200,6 +224,7 @@ ROUTES = (
     ("POST", "/net/attest", "120/minute", attest_request),
     ("POST", "/net/events", "240/minute", events_request),
     ("POST", "/net/rotate", "10/minute", rotate_request),
+    ("POST", "/net/live", "240/minute", live_request),
     ("GET", "/net/receipts/{event}", "240/minute", receipt_request),
     ("GET", "/net/blocks", "120/minute", blocks_request)
 )

@@ -117,7 +117,7 @@ class ChainService:
         return adopted
 
     @classmethod
-    async def close_block(cls) -> dict | None:
+    async def candidate(cls) -> dict | None:
         genesis = await BindingService.genesis()
         if genesis is None or genesis["body"]["primary"]["key"] != IdentityService.public_key(): return None
         net = await BindingService.network()
@@ -134,14 +134,45 @@ class ChainService:
                 if item is None: continue
                 key = item["body"].get("key")
                 if key is not None and (key in state.consumed or key in keys):
-                    async with db.async_executor(model=NetEvent) as e:
-                        current = (await e.exec(select(NetEvent).where(NetEvent.event == row.event))).first()
-                        current.status, current.reason = "rejected", "ALREADY_CONSUMED"
-                        current.conflicting = state.consumed.get(key)
+                    await cls.reject(row.event, "ALREADY_CONSUMED", state.consumed.get(key))
                     continue
                 if key is not None: keys.add(key)
-                chosen.append(row.event)
-                events[row.event] = item
+                chosen.append(item)
+        if not chosen: return None
+        return { "net": net, "height": state.height + 1, "prev": state.head or network.ZERO, "events": chosen }
+
+    @staticmethod
+    async def reject(identifier: str, reason: str, conflicting: str | None = None):
+        async with db.async_executor(model=NetEvent) as e:
+            current = (await e.exec(select(NetEvent).where(NetEvent.event == identifier))).first()
+            if current is not None and current.status == "pending":
+                current.status, current.reason, current.conflicting = "rejected", reason, conflicting
+
+    @classmethod
+    async def seal(cls, candidate: dict, verdicts: dict) -> dict | None:
+        net = await BindingService.network()
+        async with cls._guard():
+            state, events, conflicts = await cls.state()
+            if conflicts or state.height + 1 != candidate["height"] \
+                    or (state.head or network.ZERO) != candidate["prev"]:
+                return None
+            chosen, keys = [], set()
+            for item in candidate["events"]:
+                identifier = network.object_id(item)
+                async with db.async_executor(model=NetEvent) as e:
+                    row = (await e.exec(select(NetEvent).where(NetEvent.event == identifier))).first()
+                if row is None or row.status != "pending" or identifier in state.positions: continue
+                ok, reason = verdicts.get(identifier, (False, "NOT_VERIFIED"))
+                if not ok:
+                    if reason != "NOT_VERIFIED": await cls.reject(identifier, f"EVENT_{reason}")
+                    continue
+                key = item["body"].get("key")
+                if key is not None and (key in state.consumed or key in keys):
+                    await cls.reject(identifier, "ALREADY_CONSUMED", state.consumed.get(key))
+                    continue
+                if key is not None: keys.add(key)
+                chosen.append(identifier)
+                events[identifier] = item
             if not chosen: return None
             block = network.sign(IdentityService.signer, network.BLOCK_CONTEXT, {
                 "net": net, "height": state.height + 1, "prev": state.head or network.ZERO,
@@ -153,6 +184,13 @@ class ChainService:
         await JournalService.append("peering:block", { "height": block["body"]["height"], "events": len(chosen),
                                                       "block": oid })
         return block
+
+    @classmethod
+    async def close_block(cls) -> dict | None:
+        from ..services.blocks import BlockWorkService
+        candidate = await cls.candidate()
+        if candidate is None: return None
+        return await cls.seal(candidate, await BlockWorkService.verify(candidate["events"]))
 
     @classmethod
     async def applied(cls, block: dict, events: dict):

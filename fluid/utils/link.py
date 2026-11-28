@@ -1,11 +1,9 @@
 from webfluid.core.ext import db
-from webfluid.utils.logging import factory as log_factory
 from sqlalchemy import select
 from wf_peering.protocol import network
 from wf_peering.services import BindingService, IdentityService, JournalService, StateService
 from wf_peering.settings import settings, NET_API
 from wf_peering.utils.netclient import NetClient, NetError
-import asyncio
 
 from ..exceptions import NetFailure
 from ..models import NetObject, NetSource
@@ -13,57 +11,29 @@ from .clock import Clock
 from .store import ObjectStore
 
 MAX_PAGES = 20
-FATAL = ("NETWORK_MISMATCH", "SELF_JOIN", "REVOKED", "ROLE_CHANGE_NOT_ALLOWED", "ANCHORED_WITHOUT_GENESIS")
 SUBMITTED = "peer_submitted_cursor"
 
 
 class UpstreamLink:
     status: dict = { "state": "idle" }
-    _task: asyncio.Task | None = None
 
     @classmethod
     def snapshot(cls) -> dict:
         return dict(cls.status)
 
     @classmethod
-    def ensure(cls):
-        if cls._task is None or cls._task.done(): cls._task = asyncio.create_task(cls._loop())
-
-    @classmethod
-    def stop(cls):
-        if cls._task and not cls._task.done(): cls._task.cancel()
-
-    @classmethod
-    async def _loop(cls):
-        delay = 2
-        while True:
-            try:
-                await cls.cycle()
-                delay = settings.net_interval
-            except asyncio.CancelledError: raise
-            except (NetError, NetFailure) as exc:
-                cls.status = dict(cls.status, state="rejected" if exc.code in FATAL else "retrying", error=exc.code,
-                                  since=Clock.ts())
-                delay = 600 if exc.code in FATAL else min(max(delay, 2) * 2, 300)
-            except Exception as exc:
-                log_factory.exception(exc, "[peering] The upstream link failed.")
-                cls.status = dict(cls.status, state="retrying", error=type(exc).__name__, since=Clock.ts())
-                delay = min(max(delay, 2) * 2, 300)
-            await asyncio.sleep(delay)
-
-    @classmethod
-    async def join(cls) -> dict:
+    async def join(cls, target: str | None = None) -> dict:
         from .network import NetworkService
         topology = NetworkService.topology
-        cls.status = dict(cls.status, state="joining", upstream=topology.upstream, error=None)
-        joined = await NetClient.join(topology.upstream, topology.role, topology.public if topology.role == "master"
-                                      else None)
+        target = target or topology.upstream
+        cls.status = dict(cls.status, state="joining", upstream=target, error=None)
+        joined = await NetClient.join(target, topology.role, topology.public if topology.role == "master" else None)
         entry = joined["binding"]["entry"]["node"]
         source = f"master:{entry}"
         await ObjectStore.put(joined["binding"]["genesis"], source)
         for item in joined["binding"].get("members") or []: await ObjectStore.put(item, source)
         if joined["admission"]: await ObjectStore.put(joined["admission"], source)
-        for item in (await NetClient.get(topology.upstream, f"{NET_API}/policy", 256 * 1024)).get("policies") or []:
+        for item in (await NetClient.get(target, f"{NET_API}/policy", 256 * 1024)).get("policies") or []:
             await ObjectStore.put(item, source)
         await cls.source(entry, joined["binding"]["entry"]["url"])
         cls.status = dict(cls.status, state="joined", net=joined["net"], entry=joined["binding"]["entry"],
@@ -167,17 +137,3 @@ class UpstreamLink:
         if status != 200: raise NetFailure(str((data or {}).get("detail") if isinstance(data, dict) else status))
         await StateService.set(SUBMITTED, rows[-1].cursor)
         return { "submitted": len(rows), "answer": data }
-
-    @classmethod
-    async def cycle(cls):
-        from .network import NetworkService
-        binding = await BindingService.get()
-        topology = NetworkService.topology
-        if topology.upstream and (binding is None or not binding.get("admission")): await cls.join()
-        elif topology.upstream and cls.status.get("state") not in ("joined", "synced"): await cls.join()
-        if await BindingService.network() is None: return
-        report = await cls.sync()
-        failed = [item["error"] for item in report.values() if "error" in item]
-        if report and len(failed) == len(report): raise NetFailure(failed[0])
-        if settings.is_peer: await cls.submit()
-        cls.status["state"] = "synced"

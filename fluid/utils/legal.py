@@ -22,6 +22,8 @@ DATAFLOWS = (
     { "id": "node_join", "basis": "art6_1_f", "retention": "network", "public": True, "third": True },
     { "id": "operator", "basis": "art6_1_f", "retention": "declaration", "public": True, "third": True },
     { "id": "liveness", "basis": "art6_1_f", "retention": "network", "public": True, "third": True },
+    { "id": "live", "basis": "art6_1_f", "retention": "runtime", "public": False, "third": False },
+    { "id": "location", "basis": "art6_1_f", "retention": "transient", "public": False, "third": True },
     { "id": "ledger", "basis": "art6_1_f", "retention": "metadata", "public": True, "third": True },
     { "id": "observations", "basis": "art6_1_f", "retention": "network", "public": True, "third": True },
     { "id": "events", "basis": "art6_1_f", "retention": "network", "public": True, "third": True },
@@ -186,6 +188,5 @@ def context(config) -> dict:
         "logging": { "path": bool(config.get("REQUEST_LOG_PATH")), "client": bool(config.get("REQUEST_LOG_CLIENT")),
                      "agent": bool(config.get("REQUEST_LOG_USER_AGENT")) },
         "retention_days": int(config.get("PEERING_METADATA_RETENTION_DAYS") or 90),
-        "references": bool(config.get("PEERING_TRUSTED_REFERENCES")),
         "outside_eea": imprint.get("country") not in EEA if imprint.get("country") else False
     }

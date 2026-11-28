@@ -6,27 +6,29 @@ A peering network checks WebFluid applications from the outside so that nobody h
 application's operator — the network does not even trust its own operators. This app is the node that
 forms and serves the network:
 
-| Started as           | Configuration                                         | Does                                                                                                   |
-|----------------------|-------------------------------------------------------|--------------------------------------------------------------------------------------------------------|
-| **Primary master**   | `IS_MASTER = True`, `JOIN_MASTER = None`              | Founds the network (genesis, network id), sets its policy, sequences the event chain, admits members, serves the dashboard, the API and its legal pages. |
-| **Secondary master** | `IS_MASTER = True`, `JOIN_MASTER = "<master URL>"`    | Joins an existing network through any master, verifies and replicates everything itself, admits members, witnesses blocks, serves its own dashboard and legal pages. |
+| Started as           | Configuration                                          | Does                                                                                                                                                                                           |
+|----------------------|--------------------------------------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| **Primary master**   | `IS_MASTER = True`, `JOIN_MASTER = None`               | Founds the network (genesis, network id), sets its policy, sequences the event chain, admits members, serves the dashboard, the API and its legal pages.                                       |
+| **Secondary master** | `IS_MASTER = True`, `JOIN_MASTER = "<master URL>"`     | Joins an existing network through any master, verifies and replicates everything itself, admits members, witnesses blocks, serves its own dashboard and legal pages.                           |
 | **Default peer**     | `IS_MASTER = False` (default), `JOIN_MASTER = "<URL>"` | Joins through exactly one master and only makes outbound connections: replicates applications itself and sends signed observations through its master. No public URL, no UI, no join endpoint. |
 
 Applications take part with the `peering` Additive (`PEERING_MASTER_URL`). Everything the roles must
 do identically — protocols, verification, the verdict, the client — comes from the `wf-peering`
 extension; its `PROTOCOL.md` is the normative wire protocol.
 
-| This app (`fluid/`)    | Job                                                                                                 |
-|------------------------|-----------------------------------------------------------------------------------------------------|
-| `utils/topology.py`    | Resolves `IS_MASTER`/`JOIN_MASTER` into primary, secondary or peer — and fails clearly on bad values. |
-| `utils/network.py`     | Founding and restoring the genesis, the primary's policy, challenges, join admission, request authentication. |
-| `utils/store.py`       | The store of signed network objects: verification and authorization on receipt, paging for sync.  |
-| `utils/link.py`        | Join with backoff, paged sync from masters, submitting a peer's attestations.                      |
-| `utils/apps.py`        | Application registry, sightings, replication from the application's origin, attestations, evidence bundles, search, retention. |
-| `utils/chain.py`       | The event chain: submissions, blocks (primary), witnesses (secondaries), receipts.                 |
-| `utils/legacy.py`      | Import of a former peer database's verified host ledger and the legacy export.                     |
-| `utils/legal.py`       | The data-flow matrix behind the privacy policy and the role-dependent check of the operator data.  |
-| `api/`, `app/`         | `/api/health`, `/api/v1/status` on every node; the network API, dashboard, `/imprint` and `/privacy` on masters only. |
+| This app (`fluid/`) | Job                                                                                                                                                                                                                                                                                                                                    |
+|---------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `utils/topology.py` | Resolves `IS_MASTER`/`JOIN_MASTER` into primary, secondary or peer — and fails clearly on bad values.                                                                                                                                                                                                                                  |
+| `utils/network.py`  | Founding and restoring the genesis, the primary's policy, challenges, join admission, request authentication.                                                                                                                                                                                                                          |
+| `utils/store.py`    | The store of signed network objects: verification and authorization on receipt, paging for sync.                                                                                                                                                                                                                                       |
+| `utils/link.py`     | Join, paged catch-up sync from masters, submitting a peer's attestations.                                                                                                                                                                                                                                                              |
+| `utils/apps.py`     | Application registry, sightings, replication from the application's origin, attestations, evidence bundles, search, retention.                                                                                                                                                                                                         |
+| `utils/chain.py`    | The event chain: submissions, block candidates and sealing (primary), witnesses (secondaries), receipts.                                                                                                                                                                                                                               |
+| `services/`         | The live link: `PublicEventService` (outbound connection of secondaries and default peers), `LiveService` (verification and routing), `HeartbeatService` (the primary's clock, acknowledgements), `LivenessService` (alive, down, removed), `CapacityService` (CPU/RAM), `SpreadService` (redirects), `BlockWorkService` (block jobs). |
+| `master/hub.py`     | `EventHubService`: the master's two public live queries, member sessions and channels on `/ws/events`.                                                                                                                                                                                                                                 |
+| `utils/legacy.py`   | Import of a former peer database's verified host ledger and the legacy export.                                                                                                                                                                                                                                                         |
+| `utils/legal.py`    | The data-flow matrix behind the privacy policy and the role-dependent check of the operator data.                                                                                                                                                                                                                                      |
+| `api/`, `app/`      | `/api/health`, `/api/v1/status` on every node; the network API, dashboard, `/imprint` and `/privacy` on masters only.                                                                                                                                                                                                                  |
 
 ---
 
@@ -97,10 +99,16 @@ primary and replicated as signed objects; the same keys on a secondary have no e
 `PEERING_OPERATORS` (`{group: [node ids or keys]}`) is the operator assignment this master uses for
 the verdicts it displays; it is labelled as this operator's view.
 
-`PEERING_TRUSTED_REFERENCES` (`{artifact id: manifest URL}`) names the reference manifests this node
-trusts; only these make an observation `verified`, a manifest the application names itself stays
-`unreferenced`. Each URL must address a full commit id (40 or 64 hex characters as a path segment),
-for example the peering verifier of a published release:
+`PEERING_TRUSTED_REFERENCES` (`{artifact id: manifest URL}`, at most 32) names the trusted reference
+manifests of the **whole network** and is read **only on the primary**. The primary signs it into
+the network policy (`wf-net-policy-v2`, next `seq`) at start whenever it changed; secondaries and
+default peers receive that signed set over the live link and synchronisation and relay it unchanged.
+On a secondary or default peer the setting has no effect at all — not with an empty primary set,
+not while the upstream is unreachable — and `/api/v1/status` reports it as `local.effect: "ignored"`.
+Only the primary's set makes an observation `verified`; a manifest the application names itself
+stays `unreferenced`, and an empty set means no trusted references. Each URL must address a full
+commit id (40 or 64 hex characters as a path segment), for example the peering verifier of a
+published release:
 
 ```python
 class Config:
@@ -109,9 +117,32 @@ class Config:
     }
 ```
 
-A branch or tag can move, so outside debug mode such a URL is not fetched and the observation
-reports `REFERENCE_NOT_PINNED` (`unreferenced`); debug mode accepts it for development. Allowed hosts
-are `PEERING_REFERENCE_HOSTS` (default `raw.githubusercontent.com`).
+A branch or tag can move, so outside debug mode the primary refuses to sign a set containing such a
+URL (status `local.effect: "refused"`, reason `REFERENCE_NOT_PINNED`; the set in force stays), and
+every observer refuses to fetch one (`REFERENCE_NOT_PINNED`, `unreferenced`); debug mode accepts it
+for development. Allowed hosts are `PEERING_REFERENCE_HOSTS` (default `raw.githubusercontent.com`)
+on every observing node.
+
+Every artifact observation is signed as `wf-net-attest-v2` naming the policy whose set it used, so
+earlier observations keep their provenance after the primary changes the set. A node restarted with
+its database reuses only the set it verified before; with an empty database it has no references
+until the primary's signed set arrives. `/api/v1/status` → `references` shows `origin` (`primary`
+or `none`), `seq`, `policy` (object id), `signer`, `signed_at`, `references`, `count`, `via`
+(`self`, `live` or `sync` and the node it came from) and `local` (`configured`, `effect`: `source`,
+`refused`, `ignored` or `none`, `reason`).
+
+Below the reference set the dashboard says whom to ask for a further reference, with contact channels
+only (e-mail, phone, contact form; the imprint keeps the rest). The primary shows its own `LEGAL`
+channels. A secondary names the operator of the primary master from the primary's latest verified
+operator declaration (`wf-net-operator-v1`) and shows the channels of the imprint the primary serves at
+`/api/v1/net/operator` only after its digest matched the `imprint` digest of that declaration. It keeps
+the last verified channels while the declaration they match is in force, also while the primary is
+unreachable, and says when they were checked. When the declaration changes and the new imprint cannot
+be fetched, when it does not match, or when no valid declaration is known, it shows no channels, says
+that they cannot be confirmed and links the primary's `/imprint`. Every secondary checks this on its
+own, so a secondary behind another secondary trusts nothing its upstream says about the primary.
+Verified channels are held in memory: after a restart without a reachable primary there are none until
+the next successful check (hourly job `contact`, or a dashboard view at most every 5 minutes).
 
 ---
 
@@ -138,6 +169,55 @@ unreachable upstream is retried.
 **Changing the entry master** inside the same network keeps identity and history. Another network
 needs an explicit rebinding (`PEERING_NETWORK_ANCHOR` set to the new id).
 
+### Live link and distribution
+
+Every master offers the live link on its WebFluid event socket `/ws/events` and therefore needs
+`EXT_EVENTS = 1` (`app_configs/master.example.ini`); a master without it refuses to start
+(`EVENTS_REQUIRED`). Secondaries and default peers connect outbound to their master with one
+long-lived `httpx` client (`wss://` behind TLS), so a default peer behind NAT or a private address
+takes part fully; it needs neither `EXT_EVENTS` nor an open port.
+
+| Role         | On the live link                                                                                             |
+|--------------|--------------------------------------------------------------------------------------------------------------|
+| Primary      | Offers `/ws/events`, signs the heartbeat (ticks every `PEERING_NET_INTERVAL` s) and keeps the network clock. |
+| Secondary    | Connects to its master, offers `/ws/events` to its own members and relays in both directions.                |
+| Default peer | Connects to its master, acknowledges ticks, verifies block jobs, follows verified redirects.                 |
+
+The primary is the only clock: when the path to it breaks, everyone below keeps the last judgement
+and reports `primary-lost` instead of starting a clock of its own. A member that does not acknowledge
+the heartbeat for longer than `PEERING_INACTIVE_HOURS` (default `1`) leaves the active set — the
+statistics, the measured chain height, block work and assignment — and returns with its next
+acknowledgement. Its signed history stays verifiable.
+
+Masters sample CPU and memory every `PEERING_LOAD_INTERVAL` seconds (default `5`) against the real
+process or container limits; above `PEERING_CPU_CRITICAL` or `PEERING_RAM_CRITICAL` (both `90` %) a
+master announces once that it takes no new members or work, and announces its recovery once.
+Secondaries — and the primary once a secondary is alive — move applications and default peers to a
+nearer master first, to a less busy one among about equally far masters (within
+`PEERING_SPREAD_TOLERANCE_KM`, default `300`), never to an overloaded one. The move is a signed
+redirect that holds for the member's runtime only. Positions come from `PEERING_LOCATION` or a lookup
+at start (`PEERING_LOCATION_IPV4_URL`, `PEERING_LOCATION_GEO_URL`; `None` turns it off) and stay
+coarse and in memory.
+
+The primary hands the checking of block candidates to alive default peers in turns and does it
+itself, or through an available secondary, when none is alive. It still orders, checks and signs
+every block alone; a block height is sealed once, so a late, repeated or reassigned answer never adds
+an event twice.
+
+**Scheduler jobs.** The live link replaced the former polling loop, the `blocks` job (the primary's
+block loop and the witnesses now react to the live link) and the one-off `policy` job (the startup
+already maintains the policy). What remains:
+
+| Job                        | Runs on    | Why it is still needed                                                                            |
+|----------------------------|------------|---------------------------------------------------------------------------------------------------|
+| `replicate`                | every node | Re-observes served files and renews attestations before `attest_max_age`, even without new heads. |
+| `operator`                 | masters    | Renews the signed operator declaration at least every 7 days.                                     |
+| `contact`                  | secondary  | Re-checks the primary operator's contact channels against its signed declaration every hour.      |
+| `startup` (`wf-peering`)   | every node | Boots identity, legacy import, location, founding and starts the live services.                   |
+| `heartbeat` (`wf-peering`) | every node | Records uptime every 60 s and restarts a live service whose task ended (watchdog).                |
+| `activity` (`wf-peering`)  | every node | Journals the hourly request counters.                                                             |
+| `retention` (`wf-peering`) | every node | Prunes nonces, purges long-inactive application replicas and old declarations daily.              |
+
 ### With Docker
 
 `docker-compose.yaml` holds two example services: `master` behind Traefik with a public router, and
@@ -161,6 +241,13 @@ formation and convergence, the inventory of a default peer (`/api/health`, `/api
 verdict recomputed from raw evidence in Python and in the browser verifier, the separation of two
 applications, a receipt witnessed by two masters, a primary outage without re-founding and an
 unreachable upstream that never founds.
+
+`integration/test_live_e2e.py` runs the live link: a primary behind TLS (local CA), a secondary A over
+`wss://`, a secondary B behind A, a default peer behind B and an application. It checks ticks down and
+acknowledgements up through three hops, the redirect of the application to the nearest master, block
+work on the default peer, forged and anonymous socket traffic, recovery of a missed block with the
+inactivity expiry and return, and the loss of the path to the primary without a second clock. Ports
+come from `8100-8199` (`PEERING_E2E_PORTS`), data folders from `PEERING_E2E_BASE` (default: temp).
 
 ---
 
@@ -256,7 +343,10 @@ python -m pytest -q
 
 In-process tests of a primary (topology resolution, founding, join rules, replay and audience checks,
 inactivity at the exact boundary, policy, chain, evidence, search, dashboard and legal pages, legacy
-import). The multi-process test runs with `PEERING_E2E=1` (see above).
+import) and of the live link (`test_net_live.py`: the public socket inventory, hello and relay
+checks, the HTTP entry point, inactivity expiry and return, clock gaps, load announcements, redirects,
+delegated block work with late, foreign, wrong and missing results). The multi-process tests run with
+`PEERING_E2E=1` (see above).
 
 ---
 

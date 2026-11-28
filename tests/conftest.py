@@ -16,6 +16,7 @@ MY_CONFIG = '''class MyConfig:
     PEERING_ALLOW_INSECURE = True
     PEERING_KEY_FILE = {key!r}
     PEERING_REQUEST_TIMEOUT = 5
+    PEERING_LOCATION = {{"lat": 50.1, "lon": 8.7, "country": "DE"}}
     LEGAL = {{"operator": {{"name": "Beispiel Peering e.V.", "form": "association", "registered": True, "commercial": False, "country": "DE", "address": ["Musterweg 1", "12345 Musterstadt", "Deutschland"], "email": "kontakt@example.org", "contact_form": "https://example.org/kontakt", "representatives": ["Erika Beispiel (Vorsitz)"], "register": {{"court": "Amtsgericht Musterstadt", "type": "VR", "number": "VR 12345"}}}}, "privacy": {{"legal_basis": "art6_1_f", "controller_email": "datenschutz@example.org", "hosting": "Beispiel Hosting GmbH (Auftragsverarbeitung nach Art. 28 DSGVO), Rechenzentrum in Deutschland", "proxy_logs_days": 7, "backups_days": 14, "supervisory_authority": "Die Landesbeauftragte für Datenschutz Musterland, Musterstraße 2, 12345 Musterstadt", "transfers": "Dem Betreiber sind derzeit keine Master oder Peers außerhalb von EU/EWR bekannt.", "dpo": False, "updated": "Stand: Beispielkonfiguration"}}}}
     RATELIMIT_ENABLED = False
     SESSION_COOKIE_SECURE = False
@@ -35,6 +36,7 @@ os.environ.update({
     "EXT_SQLALCHEMY": "1",
     "EXT_SCHEDULING": "1",
     "EXT_BABEL": "1",
+    "EXT_EVENTS": "1",
     "WF_PROCESSING": "1",
     "WF_THEMES": "1",
     "DATABASE_URI": f"sqlite:///{(ROOT / 'test.db').as_posix()}"
@@ -61,6 +63,7 @@ async def fluid():
     from wf_peering.role import current
     await UptimeService.boot()
     await current().startup()
+    await current().stop()
     yield app
 
 

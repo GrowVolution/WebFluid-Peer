@@ -47,6 +47,9 @@ main:focus { outline: none; }
 .kv { display: grid; grid-template-columns: minmax(160px, 30%) 1fr; gap: 6px 14px; margin: 0; }
 .kv dt { color: var(--wf-muted, CanvasText); }
 .kv dd { margin: 0; overflow-wrap: anywhere; }
+.ref-contact { margin: 6px 0 0; font-size: 0.9rem; }
+.ref-contact .ref-channels, .ref-contact .ref-verified { display: block; margin-top: 2px; }
+.ref-contact .ref-verified { color: var(--wf-muted, CanvasText); }
 
 .search { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; margin: 12px 0; }
 .search input[type="search"] {
@@ -55,7 +58,10 @@ main:focus { outline: none; }
 }
 .check { display: inline-flex; gap: 6px; align-items: center; }
 
-.table-wrap { overflow-x: auto; }
+.table-wrap { overflow-x: auto; overscroll-behavior-x: contain; }
+.results { min-width: 36rem; }
+.results th { color: var(--wf-muted, CanvasText); font-weight: 600; }
+.results tbody tr:focus-within { background: var(--wf-panel-soft, Canvas); }
 table { width: 100%; border-collapse: collapse; font-size: 0.95rem; }
 th, td { text-align: left; vertical-align: top; padding: 10px 8px; border-bottom: 1px solid var(--wf-line, GrayText); }
 td { overflow-wrap: anywhere; }

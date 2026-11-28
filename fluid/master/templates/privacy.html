@@ -48,6 +48,7 @@
                 {%- elif flow.retention == "network" %}{{ _("NET_PRIVACY_R_NETWORK") }}
                 {%- elif flow.retention == "declaration" %}{{ _("NET_PRIVACY_R_DECLARATION") }}
                 {%- elif flow.retention == "window" %}{{ _("NET_PRIVACY_R_WINDOW") }}
+                {%- elif flow.retention == "runtime" %}{{ _("NET_PRIVACY_R_RUNTIME") }}
                 {%- elif flow.retention == "backups_days" %}{% if p.backups_days %}{{ _("NET_PRIVACY_R_BACKUPS", days=p.backups_days) }}{% else %}{{ _("NET_PRIVACY_R_BACKUPS_NONE") }}{% endif %}
                 {%- endif -%}
             </td>

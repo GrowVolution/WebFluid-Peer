@@ -23,7 +23,8 @@ WRITES = {
     f"{NET_API}/heartbeat": ("app",),
     f"{NET_API}/events": ("app",),
     f"{NET_API}/rotate": ("app",),
-    f"{NET_API}/attest": ("master", "peer")
+    f"{NET_API}/attest": ("master", "peer"),
+    f"{NET_API}/live": ("master", "peer", "app")
 }
 
 
@@ -80,15 +81,30 @@ class NetworkService:
 
     @classmethod
     async def maintain_policy(cls, wanted: dict) -> dict | None:
+        from .references import ReferenceService
         if not await cls.is_primary(): return None
         current, conflicts, _ = await ObjectStore.policy()
-        if conflicts or all(current[key] == wanted[key] for key in network.DEFAULT_POLICY): return None
+        references, refused = ReferenceService.wanted()
+        ReferenceService.refused = refused
+        if refused:
+            log_factory.warning(f"[peering] PEERING_TRUSTED_REFERENCES not signed: {refused}. The network keeps the "
+                                f"reference set in force.")
+            references = current["references"]
+        values = { key: wanted[key] for key in network.DEFAULT_POLICY }
+        if conflicts or (all(current[key] == values[key] for key in values) and current["references"] == references):
+            return None
         net = await BindingService.network()
-        obj = network.sign(IdentityService.signer, network.POLICY_CONTEXT, dict(wanted, net=net, seq=current["seq"] + 1,
-                                                                           prev=current["id"] or network.ZERO,
-                                                                           ts=Clock.ts()))
-        await ObjectStore.put(obj, "self")
-        await JournalService.append("peering:policy", { "seq": obj["body"]["seq"], "policy": wanted })
+        body = dict(values, net=net, seq=current["seq"] + 1, prev=current["id"] or network.ZERO, ts=Clock.ts())
+        context = network.POLICY_CONTEXT if references is None else network.POLICY_V2_CONTEXT
+        if references is not None: body["references"] = references
+        obj = network.sign(IdentityService.signer, context, body)
+        _, status = await ObjectStore.put(obj, "self")
+        if status != "stored":
+            ReferenceService.refused = status
+            log_factory.warning(f"[peering] The policy could not be signed: {status}.")
+            return None
+        await JournalService.append("peering:policy", { "seq": obj["body"]["seq"], "policy": values,
+                                                        "references": sorted(references or {}) })
         return obj
 
     @classmethod

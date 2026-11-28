@@ -37,11 +37,24 @@ def prepare_fluid() -> Fluid:
     from .api import setup as setup_api
     _fluid.include_router(setup_api(_fluid, topology))
 
+    from .services import CapacityService, LiveService
+    from .utils.store import ObjectStore
+    CapacityService.configure()
+    if LiveService.stored not in ObjectStore.listeners: ObjectStore.listeners.append(LiveService.stored)
+    _fluid.shutdown_hook(role.stop)
+
     if topology.role == "master":
+        from webfluid.utils import enabled
+        from .exceptions import ConfigurationError
         from .master import setup as setup_frontend
+        from .master.hub import EventHubService
         from .utils.legal import validate
+        if not enabled("EXT_EVENTS"):
+            raise ConfigurationError("EXT_EVENTS", "EVENTS_REQUIRED", "masters offer the live link on /ws/events; "
+                                     "set EXT_EVENTS = 1")
         validate(config, DEBUG)
         setup_frontend(_fluid)
+        EventHubService.setup()
 
     if settings.schedule:
         from .jobs import setup as setup_jobs

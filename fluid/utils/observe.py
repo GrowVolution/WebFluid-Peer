@@ -2,11 +2,11 @@ from wf_peering.exceptions import CheckError
 from wf_peering.protocol import integrity as spec
 from wf_peering.settings import settings
 from wf_peering.utils import netcheck
-from urllib.parse import urlsplit
-import hashlib, json, re
+import hashlib, json
+
+from .references import pinned
 
 MAX_ARTIFACTS = 32
-PINNED = re.compile(r"/(?:[0-9a-f]{40}|[0-9a-f]{64})/.")
 
 
 def _digest(algorithm: str, data: bytes) -> str:
@@ -46,13 +46,13 @@ def parse_manifest(data: bytes, artifact: str | None = None) -> dict | None:
     return { "algorithm": algorithm, "versions": versions, "served": served, "latest": latest, "artifact": name }
 
 
-async def trusted_reference(record: dict) -> dict:
+async def trusted_reference(record: dict, references: dict | None) -> dict:
     artifact = record["id"]
-    url, origin = settings.references.get(artifact), "peer-config"
+    url, origin = (references or {}).get(artifact), "primary"
     if not url:
         url, origin = (record.get("reference") or {}).get("manifest"), "host-supplied"
     if not url: return { "status": "unavailable", "reason": "NO_REFERENCE" }
-    if origin == "peer-config" and not settings.debug and not PINNED.search(urlsplit(url).path):
+    if origin == "primary" and not settings.debug and not pinned(url):
         return { "status": "unavailable", "reason": "REFERENCE_NOT_PINNED", "url": url, "origin": origin }
     try: manifest = parse_manifest(await netcheck.reference(url), artifact)
     except CheckError as exc:
@@ -65,7 +65,7 @@ async def trusted_reference(record: dict) -> dict:
     return dict(manifest, status="ok", url=url, origin=origin)
 
 
-async def observe(origin: str, record: dict) -> dict:
+async def observe(origin: str, record: dict, references: dict | None = None) -> dict:
     artifact, algorithm = record["id"], record["algorithm"]
     result = { "artifact": artifact, "claimed": record["hash"], "algorithm": algorithm, "url": record.get("url") }
     if record.get("url"):
@@ -78,7 +78,7 @@ async def observe(origin: str, record: dict) -> dict:
         except CheckError as exc: result["fetch_error"] = exc.code
     else: result["fetch_error"] = "NOT_PUBLICLY_SERVED"
 
-    reference = await trusted_reference(record)
+    reference = await trusted_reference(record, references)
     result["reference"] = { key: reference.get(key) for key in ("status", "reason", "url", "origin", "latest") }
     observed = result.get("observed")
     if reference.get("status") == "ok":
@@ -95,7 +95,7 @@ async def observe(origin: str, record: dict) -> dict:
 
     if observed is None: status = "unreachable" if result.get("fetch_error") != "NOT_PUBLICLY_SERVED" else "not-served"
     elif observed != record["hash"]: status = "served-mismatch"
-    elif reference.get("status") != "ok" or reference.get("origin") != "peer-config": status = "unreferenced"
+    elif reference.get("status") != "ok" or reference.get("origin") != "primary": status = "unreferenced"
     elif result.get("served_version") is None: status = "reference-mismatch"
     elif result.get("latest_version") and result["served_version"] != result["latest_version"]: status = "outdated"
     else: status = "verified"

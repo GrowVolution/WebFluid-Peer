@@ -274,12 +274,17 @@ async def test_foreign_or_misbound_declarations_are_refused_by_the_store(client)
 async def test_primary_policy_changes_are_signed_objects(fluid):
     from fluid.utils.network import NetworkService
     from fluid.utils.store import ObjectStore
+    from wf_peering.protocol import network
+    start, _, _ = await ObjectStore.policy()
+    assert start["seq"] == 1 and start["references"] == {}
     obj = await NetworkService.maintain_policy({ "inactive_days": 10, "attest_max_age": 26 * 3600, "min_groups": 2 })
-    assert obj["body"]["seq"] == 1
+    assert obj["body"]["seq"] == 2 and obj["t"] == network.POLICY_V2_CONTEXT and obj["body"]["references"] == {}
     current, conflicts, _ = await ObjectStore.policy()
     assert current["inactive_days"] == 10 and not conflicts
     await NetworkService.maintain_policy({ "inactive_days": 30, "attest_max_age": 26 * 3600, "min_groups": 2 })
-    assert (await ObjectStore.policy())[0]["seq"] == 2
+    assert (await ObjectStore.policy())[0]["seq"] == 3
+    assert await NetworkService.maintain_policy({ "inactive_days": 30, "attest_max_age": 26 * 3600,
+                                                  "min_groups": 2 }) is None
 
 
 async def test_events_blocks_and_receipts(client):
@@ -385,25 +390,89 @@ async def test_host_selected_reference_does_not_establish_independent_trust(flui
 
     monkeypatch.setattr(netcheck, "get", get)
     monkeypatch.setattr(netcheck, "reference", reference)
-    monkeypatch.setattr(settings, "references", {})
-    result = await observe.observe("https://app.example", record)
+    monkeypatch.setattr(settings, "references", { "widget": record["reference"]["manifest"] })
+    result = await observe.observe("https://app.example", record, None)
     assert result["status"] == "unreferenced" and result["reference"]["origin"] == "host-supplied"
-    monkeypatch.setitem(settings.references, "widget", record["reference"]["manifest"])
+    primary = { "widget": record["reference"]["manifest"] }
     monkeypatch.setattr(settings, "debug", True)
-    assert (await observe.observe("https://app.example", record))["status"] == "verified"
+    assert (await observe.observe("https://app.example", record, primary))["status"] == "verified"
     monkeypatch.setattr(settings, "debug", False)
-    moving = await observe.observe("https://app.example", record)
+    moving = await observe.observe("https://app.example", record, primary)
     assert moving["status"] == "unreferenced" and moving["reference"]["reason"] == "REFERENCE_NOT_PINNED"
-    monkeypatch.setitem(settings.references, "widget",
-                        "https://raw.githubusercontent.com/example/ref/" + "ab12" * 10 + "/manifest.json")
-    assert (await observe.observe("https://app.example", record))["status"] == "verified"
+    pinned = { "widget": "https://raw.githubusercontent.com/example/ref/" + "ab12" * 10 + "/manifest.json" }
+    verified = await observe.observe("https://app.example", record, pinned)
+    assert verified["status"] == "verified" and verified["reference"]["origin"] == "primary"
+    assert (await observe.observe("https://app.example", record, {}))["status"] == "unreferenced"
     crlf = { "artifact": "widget", "algorithm": "sha256", "latest": "v1",
              "versions": [{ "version": "v1", "sha256": value, "http": { "sha256": "e" * 64 } }] }
 
     async def strict(*args): return json.dumps(crlf).encode()
 
     monkeypatch.setattr(netcheck, "reference", strict)
-    assert (await observe.observe("https://app.example", record))["status"] == "reference-mismatch"
+    assert (await observe.observe("https://app.example", record, pinned))["status"] == "reference-mismatch"
+
+
+async def test_only_the_primary_signs_the_reference_set(fluid, monkeypatch):
+    from fluid.utils.network import NetworkService
+    from fluid.utils.references import ReferenceService
+    from fluid.utils.store import ObjectStore
+    from wf_peering.protocol import network
+    from wf_peering.settings import settings
+    values = { "inactive_days": 30, "attest_max_age": 26 * 3600, "min_groups": 2 }
+    moving = { "widget": "https://raw.githubusercontent.com/example/ref/main/manifest.json" }
+    pinned = { "widget": "https://raw.githubusercontent.com/example/ref/" + "c" * 40 + "/manifest.json" }
+    before, _, _ = await ObjectStore.policy()
+    monkeypatch.setattr(settings, "debug", False)
+    monkeypatch.setattr(settings, "references", moving)
+    assert await NetworkService.maintain_policy(values) is None
+    status = await ReferenceService.status(True)
+    assert status["local"] == { "configured": 1, "effect": "refused", "reason": "REFERENCE_NOT_PINNED" }
+    assert (await ObjectStore.policy())[0]["id"] == before["id"]
+    monkeypatch.setattr(settings, "references", pinned)
+    added = await NetworkService.maintain_policy(values)
+    assert added["t"] == network.POLICY_V2_CONTEXT and added["body"]["references"] == pinned
+    status = await ReferenceService.status(True)
+    assert status["origin"] == "primary" and status["seq"] == added["body"]["seq"] and status["count"] == 1
+    assert status["via"]["source"] == "self" and status["local"]["effect"] == "source"
+    other = await ReferenceService.status(False)
+    assert other["local"] == { "configured": 1, "effect": "ignored", "reason": None }
+    assert other["origin"] == "primary" and other["references"] == pinned
+    monkeypatch.setattr(settings, "references", {})
+    emptied = await NetworkService.maintain_policy(values)
+    assert emptied["body"]["references"] == {} and (await ReferenceService.current())["references"] == {}
+    secondary = signer("reference-secondary")
+    current = (await ObjectStore.policy())[0]
+    forged = network.sign(secondary, network.POLICY_V2_CONTEXT, dict(
+        values, net=await net(), seq=current["seq"] + 1, prev=current["id"], references=moving, ts=network.now_ts()))
+    assert (await ObjectStore.put(forged, "live:secondary"))[1] == "ROLE_NOT_ALLOWED"
+    altered = json.loads(json.dumps(emptied))
+    altered["body"]["references"] = moving
+    assert (await ObjectStore.put(altered, "live:secondary"))[1] == "INVALID_SIGNATURE"
+    replay = await ObjectStore.get(network.object_id(added))
+    assert (await ObjectStore.put(replay, "live:secondary"))[1] == "duplicate"
+    assert (await ReferenceService.current())["policy"] == network.object_id(emptied)
+
+
+async def test_artifact_attestations_record_the_reference_set(fluid, monkeypatch):
+    from fluid.utils import apps
+    from fluid.utils.apps import AppRegistry
+    from fluid.utils.references import ReferenceService
+    from wf_peering.protocol import network
+
+    async def records(app): return [{ "id": "widget", "algorithm": "sha256", "hash": "a" * 64, "url": "/w.js" }]
+
+    async def observe(origin, record, references):
+        return { "status": "unreferenced", "observed": "a" * 64, "reference_hash": "b" * 64,
+                 "reference": { "origin": "host-supplied" } }
+
+    monkeypatch.setattr(AppRegistry, "records", staticmethod(records))
+    monkeypatch.setattr(apps, "observe", observe)
+    head = { "seq": 1, "hash": "c" * 64, "root": "d" * 64 }
+    made = await AppRegistry.observe(network.app_id(signer("reference-app").public_key), "https://x.example", head)
+    current = await ReferenceService.current()
+    artifact = made[0]["body"]["artifact"]
+    assert made[0]["t"] == network.ATTEST_V2_CONTEXT and artifact["policy"] == current["policy"]
+    assert artifact["reference"] is None and artifact["status"] == "unreferenced"
 
 
 @pytest.mark.parametrize("versions,latest", [

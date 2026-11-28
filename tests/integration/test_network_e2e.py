@@ -7,6 +7,8 @@ pytestmark = pytest.mark.skipif(os.environ.get("PEERING_E2E") != "1", reason="se
 REPO = Path(__file__).resolve().parents[2]
 ADDITIVE = Path(os.environ.get("PEERING_ADDITIVE") or REPO.parent / "wf-site" / "additives" / "peering")
 TIMEOUT = float(os.environ.get("PEERING_E2E_TIMEOUT") or 120)
+PORTS = tuple(int(value) for value in (os.environ.get("PEERING_E2E_PORTS") or "8100-8199").split("-"))
+TAKEN = set()
 
 LAUNCH = '''import os, sys
 sys.path.insert(0, os.getcwd())
@@ -17,6 +19,29 @@ app = prepare_fluid()
 for key in db.bind_keys:
     db.Model.metadata.create_all(db.get_bind(key).sync_engine)
 app.mix()
+'''
+
+LAUNCH_TLS = '''import asyncio, os, sys
+sys.path.insert(0, os.getcwd())
+import uvicorn
+import wf_peering.models
+from main import prepare_fluid
+from webfluid.core.ext import db
+app = prepare_fluid()
+for key in db.bind_keys:
+    db.Model.metadata.create_all(db.get_bind(key).sync_engine)
+
+
+async def serve():
+    await app._lifecycle.run_startup()
+    config = uvicorn.Config(app, host="127.0.0.1", port=int(os.environ["SERVER_PORT"]), loop="asyncio",
+                            log_config=None, access_log=False, ssl_certfile=os.environ["TLS_CERT"],
+                            ssl_keyfile=os.environ["TLS_KEY"])
+    try: await uvicorn.Server(config).serve()
+    finally: await app._lifecycle.run_shutdown()
+
+
+asyncio.run(serve())
 '''
 
 ROUTES = '''import os, sys, json
@@ -96,13 +121,25 @@ def legal(name: str) -> dict:
     }
 
 
+def workspace(prefix: str) -> Path:
+    root = os.environ.get("PEERING_E2E_BASE")
+    if not root: return Path(tempfile.mkdtemp(prefix=prefix))
+    Path(root).mkdir(parents=True, exist_ok=True)
+    return Path(tempfile.mkdtemp(prefix=prefix, dir=root))
+
+
 def free_port() -> int:
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        return sock.getsockname()[1]
+    for port in range(PORTS[0], PORTS[1]):
+        if port in TAKEN: continue
+        with socket.socket() as sock:
+            try: sock.bind(("127.0.0.1", port))
+            except OSError: continue
+        TAKEN.add(port)
+        return port
+    raise RuntimeError(f"no free port in {PORTS}")
 
 
-def environment(root: Path, port: int, app: bool, processing: bool = True) -> dict:
+def environment(root: Path, port: int, app: bool, processing: bool = True, events: bool = False) -> dict:
     keep = { key: value for key, value in os.environ.items()
              if key.upper() in ("PATH", "SYSTEMROOT", "TEMP", "TMP", "USERPROFILE", "HOME", "APPDATA", "LOCALAPPDATA",
                                 "PATHEXT", "COMSPEC", "WINDIR", "PYTHONPATH", "VIRTUAL_ENV") }
@@ -112,6 +149,7 @@ def environment(root: Path, port: int, app: bool, processing: bool = True) -> di
         "DATABASE_URI": f"sqlite:///{(root / 'node.db').as_posix()}", "PYTHONUNBUFFERED": "1"
     })
     if app: keep.update({ "EXT_EVENTS": "1", "WF_ADDITIVES": "1", "peering": "1" })
+    if events: keep["EXT_EVENTS"] = "1"
     return keep
 
 
@@ -120,12 +158,15 @@ class Node:
         self.name, self.root, self.port, self.app, self.processing = name, root, port, app, processing
         self.process = None
         self.url = f"http://127.0.0.1:{port}"
+        self.script = "launch.py"
+        self.extra = {}
 
     def start(self):
         log = open(self.root / "node.log", "ab")
-        self.process = subprocess.Popen([sys.executable, "launch.py"], cwd=self.root, stdout=log,
-                                        stderr=subprocess.STDOUT,
-                                        env=environment(self.root, self.port, self.app, self.processing))
+        env = dict(environment(self.root, self.port, self.app, self.processing, self.processing and not self.app),
+                   **self.extra)
+        self.process = subprocess.Popen([sys.executable, self.script], cwd=self.root, stdout=log,
+                                        stderr=subprocess.STDOUT, env=env)
         return self
 
     def stop(self):
@@ -146,6 +187,7 @@ def peer_node(base: Path, name: str, port: int, config: dict) -> Node:
     shutil.copy(REPO / "main.py", root / "main.py")
     shutil.copytree(REPO / "fluid", root / "fluid", ignore=shutil.ignore_patterns("__pycache__", "_my_config.py"))
     values = dict({ "PEERING_ALLOW_INSECURE": True, "PEERING_NET_INTERVAL": 2, "PEERING_INTEGRITY_INTERVAL": 4,
+                    "PEERING_LOCATION_IPV4_URL": None,
                     "PEERING_BLOCK_INTERVAL": 2, "PEERING_REQUEST_TIMEOUT": 5, "RATELIMIT_ENABLED": False,
                     "SESSION_COOKIE_SECURE": False, "PEERING_KEY_FILE": str(root / "keys" / "node.key") }, **config)
     body = "".join(f"    {key} = {value!r}\n" for key, value in values.items())
@@ -155,7 +197,7 @@ def peer_node(base: Path, name: str, port: int, config: dict) -> Node:
     return Node(name, root, port, False, config.get("IS_MASTER") is True)
 
 
-def app_node(base: Path, name: str, port: int, master: str) -> Node:
+def app_node(base: Path, name: str, port: int, master: str, extra: dict | None = None) -> Node:
     root = base / name
     (root / "fluid").mkdir(parents=True)
     (root / "additives").mkdir()
@@ -163,8 +205,10 @@ def app_node(base: Path, name: str, port: int, master: str) -> Node:
     shutil.copytree(ADDITIVE, root / "additives" / "peering",
                     ignore=shutil.ignore_patterns("tests", "keys", "__pycache__", ".git", ".idea", ".pytest_cache"))
     (root / "fluid" / "__init__.py").write_text("", encoding="utf-8")
+    values = dict({ "PEERING_LOCATION_IPV4_URL": None }, **(extra or {}))
+    lines = "".join(f"    {key} = {value!r}\n" for key, value in values.items())
     (root / "fluid" / "config.py").write_text(APP_CONFIG.format(title=name, url=f"http://127.0.0.1:{port}",
-                                                                master=master), encoding="utf-8")
+                                                                master=master) + lines, encoding="utf-8")
     (root / "main.py").write_text(APP_MAIN, encoding="utf-8")
     (root / "launch.py").write_text(LAUNCH, encoding="utf-8")
     return Node(name, root, port, True)
@@ -200,8 +244,8 @@ def evaluate(bundle: dict, anchor: str, operators: dict) -> dict:
 @pytest.fixture(scope="module")
 def network():
     if not ADDITIVE.is_dir(): pytest.skip(f"peering Additive not found at {ADDITIVE}")
-    base = Path(tempfile.mkdtemp(prefix="peering-e2e-"))
-    ports = { name: free_port() for name in ("primary", "second", "third", "app1", "app2") }
+    base = workspace("peering-e2e-")
+    ports = { name: free_port() for name in ("primary", "second", "third", "peer", "app1", "app2") }
     urls = { name: f"http://127.0.0.1:{port}" for name, port in ports.items() }
     nodes = {
         "primary": peer_node(base, "primary", ports["primary"], { "IS_MASTER": True, "JOIN_MASTER": None,
@@ -215,7 +259,7 @@ def network():
         "third": peer_node(base, "third", ports["third"], { "IS_MASTER": True, "JOIN_MASTER": urls["second"],
                                                             "PEERING_PUBLIC_URL": urls["third"],
                                                             "LEGAL": legal("Third Beispiel") }),
-        "peer": peer_node(base, "peer", 0, { "JOIN_MASTER": urls["second"] }),
+        "peer": peer_node(base, "peer", ports["peer"], { "JOIN_MASTER": urls["second"] }),
         "app1": app_node(base, "app1", ports["app1"], urls["primary"]),
         "app2": app_node(base, "app2", ports["app2"], urls["third"])
     }
@@ -279,7 +323,8 @@ def test_default_peer_has_no_inbound_surface(network):
     assert paths == { "/api/health", "/api/v1/status" }, paths
     assert not any("wf-peering" in prefix for prefix in inventory["static"])
     master = subprocess.run([sys.executable, "routes.py"], cwd=network["nodes"]["primary"].root, capture_output=True,
-                            text=True, timeout=120, env=environment(network["nodes"]["primary"].root, 0, False))
+                            text=True, timeout=120, env=environment(network["nodes"]["primary"].root, 0, False,
+                                                                    events=True))
     master_paths = set(json.loads(master.stdout.strip().splitlines()[-1])["paths"])
     assert { "/api/v1/net/join", "/", "/imprint", "/privacy" } <= master_paths
     urls = network["urls"]

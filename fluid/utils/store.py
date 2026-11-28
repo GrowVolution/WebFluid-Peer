@@ -1,4 +1,5 @@
 from webfluid.core.ext import db
+from webfluid.utils.logging import factory as log_factory
 from sqlalchemy import select, func
 from sqlalchemy.exc import IntegrityError
 from wf_peering.exceptions import CanonicalError
@@ -15,7 +16,7 @@ SHORT = {
     network.POLICY_CONTEXT: "policy", network.APP_HEAD_CONTEXT: "app-head", network.SEEN_CONTEXT: "seen",
     network.ATTEST_CONTEXT: "attest", network.ROTATE_CONTEXT: "rotate", network.REVOKE_CONTEXT: "revoke",
     network.EVENT_CONTEXT: "event", network.BLOCK_CONTEXT: "block", network.WITNESS_CONTEXT: "witness",
-    network.OPERATOR_CONTEXT: "operator"
+    network.OPERATOR_CONTEXT: "operator", network.POLICY_V2_CONTEXT: "policy", network.ATTEST_V2_CONTEXT: "attest"
 }
 STORED = tuple(SHORT)
 PAGE = 200
@@ -25,10 +26,10 @@ def _index(context: str, body: dict) -> tuple[str | None, int | None, str]:
     if context == network.GENESIS_CONTEXT: return None, None, body["created_at"]
     if context == network.JOIN_CONTEXT: return body["by"], None, body["ts"]
     if context == network.MEMBER_CONTEXT: return body["member"]["node"], None, body["admitted_at"]
-    if context == network.POLICY_CONTEXT: return None, body["seq"], body["ts"]
+    if context in network.POLICY_CONTEXTS: return None, body["seq"], body["ts"]
     if context == network.APP_HEAD_CONTEXT: return body["app"], body["seq"], body["ts"]
     if context == network.SEEN_CONTEXT: return body["app"], None, body["ts"]
-    if context == network.ATTEST_CONTEXT: return body["app"], body["head"]["seq"], body["observed_at"]
+    if context in network.ATTEST_CONTEXTS: return body["app"], body["head"]["seq"], body["observed_at"]
     if context == network.ROTATE_CONTEXT: return body["app"], body["seq"], body["ts"]
     if context == network.REVOKE_CONTEXT: return body["subject"], None, body["ts"]
     if context == network.EVENT_CONTEXT: return body["app"], None, body["ts"]
@@ -38,6 +39,7 @@ def _index(context: str, body: dict) -> tuple[str | None, int | None, str]:
 
 
 class ObjectStore:
+    listeners: list = []
     _membership = None
 
     @classmethod
@@ -140,7 +142,7 @@ class ObjectStore:
         if context == network.GENESIS_CONTEXT:
             return None if network.object_id(obj) == network.object_id(genesis) else "NETWORK_MISMATCH"
         if context == network.JOIN_CONTEXT: return None
-        if context in (network.POLICY_CONTEXT, network.REVOKE_CONTEXT, network.BLOCK_CONTEXT):
+        if context in network.POLICY_CONTEXTS + (network.REVOKE_CONTEXT, network.BLOCK_CONTEXT):
             return None if obj["key"] == primary["key"] else "ROLE_NOT_ALLOWED"
         if context == network.MEMBER_CONTEXT:
             if signer is None or signer.role != "master" or signer.key != obj["key"]: return "ROLE_NOT_ALLOWED"
@@ -151,7 +153,7 @@ class ObjectStore:
         if context == network.OPERATOR_CONTEXT:
             if signer is None or signer.role != "master" or signer.key != obj["key"]: return "ROLE_NOT_ALLOWED"
             return None if body["url"] == signer.url else "URL_MISMATCH"
-        if context == network.ATTEST_CONTEXT:
+        if context in network.ATTEST_CONTEXTS:
             return None if signer is not None and signer.role in ("master", "peer") and signer.key == obj["key"] \
                 else "ROLE_NOT_ALLOWED"
         if context in (network.APP_HEAD_CONTEXT, network.EVENT_CONTEXT):
@@ -184,4 +186,7 @@ class ObjectStore:
         except IntegrityError:
             return oid, "duplicate"
         if obj["t"] in (network.MEMBER_CONTEXT, network.REVOKE_CONTEXT): cls.forget()
+        for listener in cls.listeners:
+            try: listener(obj, source)
+            except Exception as exc: log_factory.exception(exc, "[peering] A store listener failed.")
         return oid, "stored"

@@ -254,20 +254,23 @@ class AppRegistry:
 
     @classmethod
     async def observe(cls, app: str, origin: str, head: dict) -> list[dict]:
+        from .references import ReferenceService
         net = await BindingService.network()
+        current = await ReferenceService.current()
         out = []
         for record in (await cls.records(app))[:MAX_ARTIFACTS]:
-            try: result = await observe(origin, record)
+            try: result = await observe(origin, record, current["references"])
             except Exception as exc:
                 log_factory.exception(exc, f"[peering] Observing {record.get('id')} of {app} failed.")
                 continue
-            obj = network.sign(IdentityService.signer, network.ATTEST_CONTEXT, {
+            primary = result["reference"].get("origin") == "primary"
+            obj = network.sign(IdentityService.signer, network.ATTEST_V2_CONTEXT, {
                 "net": net, "app": app, "kind": "artifact",
                 "head": { key: head[key] for key in ("seq", "hash", "root") }, "via": "origin",
                 "observed_at": Clock.ts(), "artifact": {
                     "id": record["id"], "url": record.get("url"), "claimed": record["hash"],
-                    "observed": result.get("observed"), "reference": result.get("reference_hash"),
-                    "status": result["status"]
+                    "observed": result.get("observed"), "reference": result.get("reference_hash") if primary else None,
+                    "status": result["status"], "policy": current["policy"]
                 }
             })
             await ObjectStore.put(obj, "self")

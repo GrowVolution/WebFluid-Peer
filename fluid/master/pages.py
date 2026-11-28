@@ -32,6 +32,8 @@ async def _context(request: Request, page: str) -> dict:
 
 
 async def dashboard(request: Request):
+    from wf_peering.role import current
+    from fluid.services import ContactService
     from fluid.utils.apps import AppRegistry
     from fluid.utils.status import StatusService
     query = (request.query_params.get("q") or "")[:64]
@@ -41,8 +43,9 @@ async def dashboard(request: Request):
     context = await _context(request, "apps")
     results = await AppRegistry.search(query or None, page, 25, inactive) if context["net"] else \
         { "items": [], "total": 0, "page": 1, "pages": 1 }
+    contact = await ContactService.hint(request.app.config, current().topology.primary) if context["net"] else None
     return await request.app.render("net/dashboard.html", query=query, inactive=inactive, results=results,
-                                    trust=await StatusService.network_trust(), **context)
+                                    trust=await StatusService.network_trust(), contact=contact, **context)
 
 
 async def detail(request: Request, app: str):

@@ -10,9 +10,9 @@ This file is short enough to read whole; the ranges are for coming back to one s
 it points to opens with an index of the same shape — read those first 30 lines, then only the ranges
 the task needs.
 
-- `24-41` **Rules**
-- `42-49` **Verify**
-- `50-53` **References**
+- `24-61` **Rules**
+- `62-73` **Verify**
+- `74-77` **References**
 <!-- /index -->
 
 The node is a plain WebFluid main app without Additives. Everything it shares with applications and
@@ -31,21 +31,45 @@ legal pages.
    for masters (`fluid/app/`), a default peer serves `/api/health` and `/api/v1/status` and nothing else.
 3. **Never trust a relay.** Every received object is verified and authorized by `ObjectStore.put`
    (signature, network, signer role, membership chain); masters transport but never author others'
-   statements. Only node-configured reference manifests establish provenance, outside debug mode only
-   at a full commit id.
+   statements. Only the primary's signed reference set (`wf-net-policy-v2`, from its
+   `PEERING_TRUSTED_REFERENCES`) establishes provenance, outside debug mode only at a full commit id;
+   any other node's own setting stays without effect, and artifact observations
+   (`wf-net-attest-v2`) name the policy they were made under.
 4. **Never found by accident.** Only `JOIN_MASTER = None` founds; an existing binding or
    `keys/genesis.json` is restored instead, an anchor without genesis refuses to start, an unreachable
    upstream is retried.
 5. **The factory lives in `fluid/__init__.py`** (WebFluid `1.0.0rc1`); `main.py` only starts it.
 6. **The node key is a file** (`PEERING_KEY_FILE`); never commit it or put it into config.
+7. **The live link has one public surface.** Masters (`EXT_EVENTS = 1`) register exactly the queries
+   `peering:live:hello` and `peering:live:send` (`master/hub.py`) and per-member channels after a
+   verified hello; every message goes through `LiveService.accept` (signature, network, membership,
+   role, target, freshness, dedup, hop limit) before anything changes. Never add a public event or
+   query beside them, and never let an unverified frame reach a handler.
+8. **The primary is the only clock.** Only `HeartbeatService.beat` on the primary signs ticks;
+   liveness is measured in network time from ticks, local monotonic timers only drive retries,
+   timeouts and samples. A node without ticks keeps its judgement instead of inventing time.
+9. **The primary keeps sequencing.** Delegated block work only checks events; the primary accepts a
+   result after its own checks (`BlockWorkService.check`) and alone seals a height
+   (`ChainService.seal`).
+10. **No scheduler job for what the live link does.** Ticks, the block loop, witnessing, relaying and
+    the catch-up run in the services in `fluid/services/`; a new periodic task needs a reason the
+    live link cannot cover, written next to the job in the README.
+11. **Another operator's contact data needs its signature.** The dashboard's reference hint shows the
+    primary operator's channels only from an imprint whose digest matches the primary's verified
+    `wf-net-operator-v1` declaration (`ContactService`); never take contact data from a relay, the node
+    statement or an unverified field, and show none rather than unconfirmed ones.
 
 ## Verify
 
-- `python -m pytest -q -p no:cacheprovider` in `tests/` boots the peer in-process.
+- `python -m pytest -q -p no:cacheprovider` in `tests/` boots the peer in-process (`test_net_live.py`
+  covers the live link, liveness, load, assignment and block work).
 - `PEERING_E2E=1 python -m pytest -q integration/test_network_e2e.py` in `tests/` runs a real
-  multi-process network (masters, peer, two applications with the Additive).
+  multi-process network (masters, peer, two applications with the Additive);
+  `integration/test_live_e2e.py` runs the live link over three hops with TLS, recovery, inactivity and
+  path loss (ports 8100–8199).
 - `GET /api/v1/status` of a node shows its topology, network id, anchor, policy, members and sync
-  sources.
+  sources, and under `live` the link, the path to the primary, sessions, liveness, load, work and
+  redirects.
 
 ## References
 

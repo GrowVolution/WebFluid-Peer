@@ -69,6 +69,7 @@ class StatusService:
         from wf_peering.role import current
         from .apps import AppRegistry
         from .chain import ChainService
+        from .references import ReferenceService
         from .store import ObjectStore
         binding = await BindingService.get()
         role = current()
@@ -77,7 +78,8 @@ class StatusService:
             "topology": role.topology.label, "url": settings.origin, "upstream": role.topology.upstream,
             "debug": settings.debug, "now": Clock.ts(), "software": role.software,
             "network": None, "anchor": None, "primary": None, "policy": None, "members": None, "apps": None,
-            "chain": None, "sources": await cls.sources()
+            "chain": None, "sources": await cls.sources(),
+            "references": await ReferenceService.status(role.topology.primary)
         }
         if binding is not None:
             members = await ObjectStore.membership()
@@ -87,11 +89,19 @@ class StatusService:
                 if member.revoked_at is None: roles[member.role] = roles.get(member.role, 0) + 1
             async with db.async_executor(model=NetApp) as e:
                 total = (await e.exec(select(func.count(NetApp.app)), scalars=False)).scalar() or 0
+            chain, active = None, None
+            if settings.is_master:
+                from ..services import LivenessService
+                chain = await ChainService.stats()
+                chain["network_height"] = LivenessService.network_height(chain["height"])
+                live = LivenessService.snapshot()["roles"]
+                active = { name: values["active"] for name, values in live.items() }
+                active["master"] = active.get("master", 0) + 1
             data.update(network=binding["net"], anchor=binding["anchor"], primary=members.primary,
                         entry=binding.get("entry"),
                         policy={ key: policy[key] for key in ("seq", "inactive_days", "attest_max_age", "min_groups") }
                         | { "conflicts": len(conflicts) }, members=roles,
-                        apps={ "known": total, "active": len(await AppRegistry.active_apps()) },
-                        chain=await ChainService.stats() if settings.is_master else None)
+                        active=active,
+                        apps={ "known": total, "active": len(await AppRegistry.active_apps()) }, chain=chain)
         data.update(await role.status())
         return data

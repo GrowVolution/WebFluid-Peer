@@ -40,6 +40,18 @@
         <dt>{{ _("NET_NET_PRIMARY") }}</dt><dd><code>{{ status.primary or "–" }}</code></dd>
         <dt>{{ _("NET_NET_ANCHOR") }}</dt><dd>{{ status.anchor or "–" }}</dd>
         <dt>{{ _("NET_NET_POLICY") }}</dt><dd>{% if status.policy %}{{ _("NET_DAYS", days=status.policy.inactive_days) }} · min. {{ status.policy.min_groups }}{% else %}–{% endif %}</dd>
+        <dt>{{ _("NET_NET_REFERENCES") }}</dt><dd>{% set refs = status.references %}{% if refs and refs.origin == "primary" %}{{ _("NET_REF_PRIMARY", count=refs.count, seq=refs.seq) }}{% if refs.via and refs.via.node %} · <code>{{ refs.via.source }}:{{ refs.via.node }}</code>{% endif %}{% else %}{{ _("NET_REF_NONE") }}{% endif %}{% if refs and refs.local.effect == "ignored" %} · {{ _("NET_REF_LOCAL_IGNORED") }}{% elif refs and refs.local.effect == "refused" %} · {{ _("NET_REF_LOCAL_REFUSED") }} (<code>{{ refs.local.reason }}</code>){% endif %}
+            {% if contact %}
+            <p class="ref-contact" id="reference-contact" data-source="{{ contact.source }}">
+                {% if contact.source == "own" %}{{ _("NET_REF_CONTACT_OWN") }}{% elif contact.operator %}{{ _("NET_REF_CONTACT_PRIMARY", operator=contact.operator) }}{% else %}{{ _("NET_REF_CONTACT_PRIMARY_UNKNOWN") }}{% endif %}
+                {% if contact.contact %}
+                <span class="ref-channels">{% if contact.contact.email %}{{ _("NET_IMPRINT_EMAIL") }}: <a href="mailto:{{ contact.contact.email }}">{{ contact.contact.email }}</a>{% endif %}{% if contact.contact.phone %}{% if contact.contact.email %} · {% endif %}{{ _("NET_IMPRINT_PHONE") }}: <a href="tel:{{ contact.contact.phone | replace(' ', '') }}">{{ contact.contact.phone }}</a>{% endif %}{% if contact.contact.contact_form %}{% if contact.contact.email or contact.contact.phone %} · {% endif %}<a href="{{ contact.contact.contact_form }}" rel="noopener">{{ _("NET_IMPRINT_FORM") }}</a>{% endif %}</span>
+                {% if contact.verified_at %}<span class="ref-verified">{{ _("NET_REF_CONTACT_VERIFIED", at=contact.verified_at) }}</span>{% endif %}
+                {% elif contact.source == "primary" %}
+                <span class="ref-verified">{{ _("NET_REF_CONTACT_UNVERIFIED") }}{% if contact.imprint %} <a href="{{ contact.imprint }}" rel="noopener">{{ _("NET_REF_CONTACT_IMPRINT") }}</a>{% endif %}</span>
+                {% endif %}
+            </p>
+            {% endif %}</dd>
         <dt>{{ _("NET_NET_MEMBERS") }}</dt><dd>{% for role, count in (status.members or {}).items() %}{{ role }}: {{ count }}{% if not loop.last %} · {% endif %}{% endfor %}</dd>
         <dt>{{ _("NET_NET_MASTERS") }}</dt><dd>{{ trust.masters }} · {{ trust.reachable }}</dd>
         <dt>{{ _("NET_NET_DECLARED") }}</dt><dd>{{ trust.declared }}</dd>
