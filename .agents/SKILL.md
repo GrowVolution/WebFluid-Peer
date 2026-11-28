@@ -10,9 +10,9 @@ This file is short enough to read whole; the ranges are for coming back to one s
 it points to opens with an index of the same shape — read those first 30 lines, then only the ranges
 the task needs.
 
-- `24-61` **Rules**
-- `62-75` **Verify**
-- `76-80` **References**
+- `24-63` **Rules**
+- `64-77` **Verify**
+- `78-82` **References**
 <!-- /index -->
 
 The node is a plain WebFluid main app without Additives. Everything it shares with applications and
@@ -58,6 +58,8 @@ legal pages.
     primary operator's channels only from an imprint whose digest matches the primary's verified
     `wf-net-operator-v1` declaration (`ContactService`); never take contact data from a relay, the node
     statement or an unverified field, and show none rather than unconfirmed ones.
+
+The host model module registers all node tables for both `prepare_fluid()` and migration discovery under `if not EXECUTION`. Keep network objects, replication cursors and their derived views with the extension ledger on `PEERING_MODELS_DB_BIND`.
 
 ## Verify
 

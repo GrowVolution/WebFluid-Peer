@@ -4,8 +4,8 @@
 Read this file in parts. Each range is `first-last` as the file stands now — open one with the Read
 tool's `offset`/`limit`, or `sed -n 'first,lastp'`.
 
-- `11-24` **Node roles and entry points**
-- `25-32` **Live queries and protocol ownership**
+- `11-27` **Node roles and entry points**
+- `28-35` **Live queries and protocol ownership**
 <!-- /index -->
 
 ## Node roles and entry points
@@ -21,6 +21,9 @@ and the network test harness use this factory. The node role determines which in
 
 Masters also serve both status routes, `/imprint` and `/privacy`. The status response includes the
 node's topology, network binding and live-link state.
+
+`PEERING_MODELS_DB_BIND` defaults to `None` (the default database). Set it to a name in
+`SQLALCHEMY_BINDS` to place the node's network tables and the extension's ledger on one database.
 
 ## Live queries and protocol ownership
 

@@ -4,6 +4,9 @@ from webfluid import Fluid
 def prepare_fluid() -> Fluid:
     _fluid = Fluid(__name__)
 
+    from webfluid.utils import enabled
+    if enabled("IN_MIGRATION"): return _fluid
+
     from webfluid.core.constants import DEBUG
     from .utils.topology import resolve
     topology = resolve(_fluid.config, DEBUG)
@@ -44,7 +47,6 @@ def prepare_fluid() -> Fluid:
     _fluid.shutdown_hook(role.stop)
 
     if topology.role == "master":
-        from webfluid.utils import enabled
         from .exceptions import ConfigurationError
         from .master import setup as setup_frontend
         from .master.hub import EventHubService

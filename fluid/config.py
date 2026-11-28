@@ -12,6 +12,7 @@ class PeerConfig:
     JOIN_MASTER = DEFAULT_MASTER
     NETWORK_NAME = "webfluid"
 
+    PEERING_MODELS_DB_BIND = None
     PEERING_PUBLIC_URL = None
     PEERING_NETWORK_ANCHOR = None
     PEERING_OPERATORS = {}
