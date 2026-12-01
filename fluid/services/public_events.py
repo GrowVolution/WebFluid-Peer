@@ -21,6 +21,7 @@ OVERRIDE_FAILURES = 3
 class PublicEventService:
     status: dict = { "state": "idle" }
     override: dict | None = None
+    suspended: bool = False
     socket: LiveSocket | None = None
     session: str | None = None
     entry: str | None = None
@@ -52,7 +53,34 @@ class PublicEventService:
         from .heartbeat import HeartbeatService
         return dict(cls.status, target=cls.target(), configured=cls.configured(), override=cls.override,
                     entry=cls.entry, connected=cls.session is not None, path=HeartbeatService.path(),
-                    outbox=len(cls._outbox), dropped=cls._dropped)
+                    outbox=len(cls._outbox), dropped=cls._dropped, suspended=cls.suspended)
+
+    @classmethod
+    def suspend(cls, value: bool):
+        if cls.suspended == value: return
+        cls.suspended = value
+        if cls._switch is not None: cls._switch.set()
+        if cls._wake is not None: cls._wake.set()
+
+    @classmethod
+    async def follow(cls, node: str | None):
+        from ..utils.store import ObjectStore
+        if node is None or node == IdentityService.node_id():
+            if cls.override is not None and cls.override.get("reason") == "fallback":
+                await JournalService.append("peering:fallback-unfollowed", { "target": cls.override })
+                cls.override = None
+                if cls._switch is not None: cls._switch.set()
+            return
+        if not settings.is_master or cls.configured() is None: return
+        genesis = await BindingService.genesis()
+        members = await ObjectStore.membership()
+        member = members.get(node) if members else None
+        if genesis is None or member is None or member.role != "master" or not member.url: return
+        orphaned = cls.configured() == genesis["body"]["primary"]["url"] or cls.status.get("state") != "live"
+        if not orphaned or (cls.override or {}).get("node") == node: return
+        cls.override = { "node": node, "url": member.url, "reason": "fallback", "since": Clock.ts() }
+        await JournalService.append("peering:fallback-followed", { "target": cls.override })
+        if cls._switch is not None: cls._switch.set()
 
     @classmethod
     def _signal(cls):
@@ -97,6 +125,12 @@ class PublicEventService:
         backoff = Backoff(1.0, settings.reconnect_max)
         cls._wake, cls._switch = asyncio.Event(), asyncio.Event()
         while True:
+            if cls.suspended:
+                cls.status = dict(cls.status, state="suspended", error=None)
+                cls._wake.clear()
+                try: await asyncio.wait_for(cls._wake.wait(), 1.0)
+                except asyncio.TimeoutError: pass
+                continue
             started, delay = time.monotonic(), None
             try:
                 await cls._session()
@@ -116,7 +150,7 @@ class PublicEventService:
             finally:
                 cls.session, cls.socket = None, None
             if time.monotonic() - started >= STABLE: backoff.reset()
-            if cls.override is not None and delay != 0.0:
+            if cls.override is not None and delay != 0.0 and cls.override.get("reason") != "fallback":
                 cls._failures += 1
                 if cls._failures >= OVERRIDE_FAILURES: await cls.fallback("TARGET_UNREACHABLE")
             if delay is None: delay = backoff.next()
@@ -168,7 +202,7 @@ class PublicEventService:
             cls.status = dict(cls.status, state="live")
             await JournalService.append("peering:live-connected", { "entry": entry, "url": target })
             synced = time.monotonic()
-            while not cls._switch.is_set():
+            while not cls._switch.is_set() and not cls.suspended:
                 frame = await socket.frame(0.2)
                 if frame is not None: await cls.receive(frame[1], origin)
                 await cls.flush(socket)

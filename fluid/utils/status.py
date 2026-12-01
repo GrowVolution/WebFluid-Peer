@@ -64,6 +64,21 @@ class StatusService:
             "declared": declaring["declared_groups"], "operators": operators
         }
 
+    @staticmethod
+    async def resilience() -> dict | None:
+        from wf_peering.protocol import network, resilience
+        from .store import ObjectStore
+        genesis, members = await BindingService.genesis(), await ObjectStore.membership()
+        if genesis is None or members is None: return None
+        policy, _, _ = await ObjectStore.policy()
+        records = await ObjectStore.records()
+        blocks = await ObjectStore.objects(network.BLOCK_V2_CONTEXT)
+        seals = [item for item in blocks if item["t"] == network.BLOCK_V2_CONTEXT]
+        bundle = { "fallback": records, "seals": seals, "policies": await ObjectStore.objects(network.POLICY_CONTEXT),
+                   "operators": await ObjectStore.objects(network.OPERATOR_CONTEXT) }
+        return resilience.evaluate(bundle, genesis["body"], network.network_id(genesis["body"]), members, policy, None,
+                                   Clock.now())
+
     @classmethod
     async def summary(cls) -> dict:
         from wf_peering.role import current
@@ -78,7 +93,7 @@ class StatusService:
             "topology": role.topology.label, "url": settings.origin, "upstream": role.topology.upstream,
             "debug": settings.debug, "now": Clock.ts(), "software": role.software,
             "network": None, "anchor": None, "primary": None, "policy": None, "members": None, "apps": None,
-            "chain": None, "sources": await cls.sources(),
+            "chain": None, "resilience": None, "sources": await cls.sources(),
             "references": await ReferenceService.status(role.topology.primary)
         }
         if binding is not None:
@@ -99,9 +114,11 @@ class StatusService:
                 active["master"] = active.get("master", 0) + 1
             data.update(network=binding["net"], anchor=binding["anchor"], primary=members.primary,
                         entry=binding.get("entry"),
-                        policy={ key: policy[key] for key in ("seq", "inactive_days", "attest_max_age", "min_groups") }
+                        policy={ key: policy[key] for key in ("seq", "inactive_days", "attest_max_age", "min_groups",
+                                                              "fallback") }
                         | { "conflicts": len(conflicts) }, members=roles,
                         active=active,
-                        apps={ "known": total, "active": len(await AppRegistry.active_apps()) }, chain=chain)
+                        apps={ "known": total, "active": len(await AppRegistry.active_apps()) }, chain=chain,
+                        resilience=await cls.resilience() if settings.is_master else None)
         data.update(await role.status())
         return data

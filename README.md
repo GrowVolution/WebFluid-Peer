@@ -184,8 +184,8 @@ takes part fully; it needs neither `EXT_EVENTS` nor an open port.
 | Secondary    | Connects to its master, offers `/ws/events` to its own members and relays in both directions.                |
 | Default peer | Connects to its master, acknowledges ticks, verifies block jobs, follows verified redirects.                 |
 
-The primary is the only clock: when the path to it breaks, everyone below keeps the last judgement
-and reports `primary-lost` instead of starting a clock of its own. A member that does not acknowledge
+The primary is the only authoritative clock: when only the path to it breaks, everyone below keeps
+the last judgement and reports `primary-lost` instead of starting a clock of its own. A member that does not acknowledge
 the heartbeat for longer than `PEERING_INACTIVE_HOURS` (default `1`) leaves the active set — the
 statistics, the measured chain height, block work and assignment — and returns with its next
 acknowledgement. Its signed history stays verifiable.
@@ -200,6 +200,29 @@ redirect that holds for the member's runtime only. Positions come from `PEERING_
 at start (`PEERING_LOCATION_IPV4_URL`, `PEERING_LOCATION_GEO_URL`; `None` turns it off) and stay
 coarse and in memory.
 
+**Fallback primary.** The primary announces in its signed policy (`wf-net-policy-v3`) how long its
+secondaries wait before they replace it: `PEERING_FALLBACK_AFTER` (default `150` s, never less than
+four tick intervals), `PEERING_FALLBACK_COLLECT` (`60` s for collecting the election statements) and
+`PEERING_FALLBACK_SEAL` (`600` s for sealing the outage records after its return). Only the primary
+reads these keys. Every secondary keeps the announced configuration, the roster of secondaries and the
+last heartbeat in its state (`peering_state` → `fallback`) and restores them after a restart. A
+secondary that sees no heartbeat for three intervals asks the primary directly (`GET /api/v1/net/clock`);
+outside an outage that heartbeat only keeps the detection current — it is neither forwarded nor
+acknowledged — so a live link that is still reconnecting after the primary's return opens no new
+outage. When no heartbeat arrives for `after` seconds, every secondary posts a signed statement of its attached peers
+and applications, free CPU and memory and uptime to every other secondary (`POST /api/v1/net/fallback`)
+and, once all statements are exchanged, every one of them elects the same winner; a strict majority
+excludes unreachable secondaries after `collect` seconds, a minority never elects. The winner signs
+fallback heartbeats and keeps the clock, liveness, assignment and redirects running under the last
+policy; it cannot sign a policy, references, revocations or blocks, so chain events wait for the
+primary. Secondaries reject a fallback that deviates or falls silent and elect the next one; the first
+primary heartbeat ends the fallback, and the primary seals every statement, claim and incident into
+its event chain (`wf-net-block-v2`). `PEERING_FALLBACK_CANDIDATE = False` keeps a secondary from
+standing for election (it still votes and checks). The dashboard's *Resilience* card and
+`GET /api/v1/status` (`live.fallback`, `resilience`) show the configuration, the master's own state,
+the outages, the fallback and its operator, deviations, secondaries at the outage and whether the
+records are sealed.
+
 The primary hands the checking of block candidates to alive default peers in turns and does it
 itself, or through an available secondary, when none is alive. It still orders, checks and signs
 every block alone; a block height is sealed once, so a late, repeated or reassigned answer never adds
@@ -209,15 +232,16 @@ an event twice.
 block loop and the witnesses now react to the live link) and the one-off `policy` job (the startup
 already maintains the policy). What remains:
 
-| Job                        | Runs on    | Why it is still needed                                                                            |
-|----------------------------|------------|---------------------------------------------------------------------------------------------------|
-| `replicate`                | every node | Re-observes served files and renews attestations before `attest_max_age`, even without new heads. |
-| `operator`                 | masters    | Renews the signed operator declaration at least every 7 days.                                     |
-| `contact`                  | secondary  | Re-checks the primary operator's contact channels against its signed declaration every hour.      |
-| `startup` (`wf-peering`)   | every node | Boots identity, legacy import, location, founding and starts the live services.                   |
-| `heartbeat` (`wf-peering`) | every node | Records uptime every 60 s and restarts a live service whose task ended (watchdog).                |
-| `activity` (`wf-peering`)  | every node | Journals the hourly request counters.                                                             |
-| `retention` (`wf-peering`) | every node | Prunes nonces, purges long-inactive application replicas and old declarations daily.              |
+| Job                        | Runs on    | Why it is still needed                                                                                                                          |
+|----------------------------|------------|-------------------------------------------------------------------------------------------------------------------------------------------------|
+| `replicate`                | every node | Re-observes served files and renews attestations before `attest_max_age`, even without new heads.                                               |
+| `operator`                 | masters    | Renews the signed operator declaration at least every 7 days.                                                                                   |
+| `contact`                  | secondary  | Re-checks the primary operator's contact channels against its signed declaration every hour.                                                    |
+| — (`FallbackService`)      | secondary  | Not a scheduler job: a live service checks every 2 s for a lost primary, a pending election or a silent fallback and drives the fallback clock. |
+| `startup` (`wf-peering`)   | every node | Boots identity, legacy import, location, founding and starts the live services.                                                                 |
+| `heartbeat` (`wf-peering`) | every node | Records uptime every 60 s and restarts a live service whose task ended (watchdog).                                                              |
+| `activity` (`wf-peering`)  | every node | Journals the hourly request counters.                                                                                                           |
+| `retention` (`wf-peering`) | every node | Prunes nonces, purges long-inactive application replicas and old declarations daily.                                                            |
 
 ### With Docker
 

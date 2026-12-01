@@ -2,7 +2,41 @@
 
 ## Unreleased
 
+### Fallback primary — 29 November 2026
+
+Follows `wf-peering` 1.0a1 § Fallback primary.
+
+- **Configuration.** New keys `PEERING_FALLBACK_AFTER` (150), `PEERING_FALLBACK_COLLECT` (60),
+  `PEERING_FALLBACK_SEAL` (600) — read only by the primary, which signs them into a `wf-net-policy-v3`
+  (`after` at least four tick intervals) — and `PEERING_FALLBACK_CANDIDATE` (`True`) per secondary.
+  `fluid/config.py` keeps the `DefaultConfig` pattern.
+- **Election and fallback clock.** `FallbackService` runs the extension's `Coordinator` on every
+  secondary: it persists the fallback configuration (`peering_state` key `fallback`), posts and
+  relays signed statements, claims and incidents through the new authenticated route
+  `POST /api/v1/net/fallback` (masters only, at most 64 records, answers with the records it knows),
+  signs `wf-net-fallback-tick-v1` while elected, suspends its own upstream link meanwhile and probes the
+  primary through the new public `GET /api/v1/net/clock` (its newest tick) during an outage and whenever
+  no primary tick arrived for three intervals. Outside an outage such a tick only keeps the detection
+  current — it is neither forwarded nor acknowledged and moves no network time — so a live link that is
+  still reconnecting after the primary's return opens no new outage. Followers check every
+  fallback tick, reject deviations and silence, and step the fallback down on the first primary tick.
+  Masters without an alive upstream follow the elected fallback for the runtime.
+- **Store and chain.** The object store accepts the new records from admitted masters only (statements
+  and claims never from the primary); the primary seals pending records into `wf-net-block-v2` blocks;
+  evidence bundles carry `fallback` and `seals`. Secondaries push the outage records to the returned
+  primary and sign `withheld` when they are not sealed within `PEERING_FALLBACK_SEAL`.
+- **Visibility.** The dashboard shows a *Resilience* card; `GET /api/v1/status` adds `resilience` (the
+  extension's verdict part over the stored records), `policy.fallback` and `live.fallback` (local state,
+  round, ticking, failures, history). The privacy page lists the new data flow `fallback`.
+- **Tests.** `tests/test_resilience.py` (announcement, authorization, sealing, verdict, dashboard, clock
+  probe without an outage) and
+  `tests/integration/test_fallback_e2e.py` (`PEERING_E2E=1`: primary lost → election → fallback ticks →
+  silent fallback rejected → re-election → primary return → sealed records).
+- **Upgrade:** no new tables; the records live in `peering_net_objects`. Deploy every secondary before
+  the primary signs a `wf-net-policy-v3`: an older node stops its policy chain at the last v2 object.
+
 - Node and application test hosts load `fluid.prepare_fluid()` through the same entry point used by migrations and deployments, including the multi-process network fixtures.
+- Agent docs: SKILL reorganised around task routes; eval cases in `.agents/evals/` for `claude plugin eval`.
 
 ## Trusted references from the primary — 27 November 2026
 

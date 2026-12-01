@@ -24,6 +24,7 @@ WRITES = {
     f"{NET_API}/events": ("app",),
     f"{NET_API}/rotate": ("app",),
     f"{NET_API}/attest": ("master", "peer"),
+    f"{NET_API}/fallback": ("master",),
     f"{NET_API}/live": ("master", "peer", "app")
 }
 
@@ -65,7 +66,7 @@ class NetworkService:
         genesis = network.sign(IdentityService.signer, network.GENESIS_CONTEXT, {
             "name": name, "primary": { "node": IdentityService.node_id(), "key": IdentityService.public_key(),
                                        "url": settings.origin },
-            "policy": policy, "created_at": Clock.ts()
+            "policy": {key: policy[key] for key in network.DEFAULT_POLICY}, "created_at": Clock.ts()
         })
         backup.parent.mkdir(parents=True, exist_ok=True)
         backup.write_bytes((canonical_text(genesis) + "\n").encode("utf-8"))
@@ -91,12 +92,18 @@ class NetworkService:
                                 f"reference set in force.")
             references = current["references"]
         values = { key: wanted[key] for key in network.DEFAULT_POLICY }
-        if conflicts or (all(current[key] == values[key] for key in values) and current["references"] == references):
+        fallback = wanted.get("fallback")
+        if fallback is not None and references is None: references = {}
+        if conflicts or (all(current[key] == values[key] for key in values) and current["references"] == references
+                         and current["fallback"] == fallback):
             return None
         net = await BindingService.network()
         body = dict(values, net=net, seq=current["seq"] + 1, prev=current["id"] or network.ZERO, ts=Clock.ts())
         context = network.POLICY_CONTEXT if references is None else network.POLICY_V2_CONTEXT
         if references is not None: body["references"] = references
+        if fallback is not None:
+            context = network.POLICY_V3_CONTEXT
+            body["fallback"] = dict(fallback)
         obj = network.sign(IdentityService.signer, context, body)
         _, status = await ObjectStore.put(obj, "self")
         if status != "stored":
@@ -104,7 +111,7 @@ class NetworkService:
             log_factory.warning(f"[peering] The policy could not be signed: {status}.")
             return None
         await JournalService.append("peering:policy", { "seq": obj["body"]["seq"], "policy": values,
-                                                        "references": sorted(references or {}) })
+                                                        "references": sorted(references or {}), "fallback": fallback })
         return obj
 
     @classmethod

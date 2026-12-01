@@ -27,6 +27,7 @@ DATAFLOWS = (
     { "id": "ledger", "basis": "art6_1_f", "retention": "metadata", "public": True, "third": True },
     { "id": "observations", "basis": "art6_1_f", "retention": "network", "public": True, "third": True },
     { "id": "events", "basis": "art6_1_f", "retention": "network", "public": True, "third": True },
+    { "id": "fallback", "basis": "art6_1_f", "retention": "network", "public": True, "third": True },
     { "id": "search", "basis": "art6_1_f", "retention": "transient", "public": False, "third": False },
     { "id": "verifier", "basis": "art6_1_f", "retention": "transient", "public": False, "third": False },
     { "id": "rate_limit", "basis": "art6_1_f", "retention": "window", "public": False, "third": False },

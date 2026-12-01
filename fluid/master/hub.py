@@ -85,7 +85,9 @@ class EventHubService:
         if role is None: raise NetFailure(LiveService.refuse("NOT_A_MEMBER"))
         if role != body["role"]: raise NetFailure(LiveService.refuse("ROLE_MISMATCH"))
         binding = await BindingService.get()
-        if role == "master" and body["by"] == ((binding or {}).get("entry") or {}).get("node"):
+        from ..services.public_events import PublicEventService
+        if role == "master" and body["by"] == ((binding or {}).get("entry") or {}).get("node") \
+                and not PublicEventService.suspended:
             raise NetFailure(LiveService.refuse("RELAY_LOOP"))
         if await NetworkService.used(body["by"], body["nonce"]): raise NetFailure(LiveService.refuse("REPLAYED"))
         cls.prune()

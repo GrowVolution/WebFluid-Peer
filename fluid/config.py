@@ -7,7 +7,18 @@ except ImportError:
 DEFAULT_MASTER = "https://peers.webfluid.dev"
 
 
-class PeerConfig:
+class DefaultConfig:
+    APP_CONFIG = {
+        "title": "peering",
+        "version": "1.0.0",
+        "redoc_url": None,
+        "docs_url": None,
+        "openapi_url": None
+    }
+    APP_FRONTEND = {
+        "type": "none"
+    }
+
     IS_MASTER = False
     JOIN_MASTER = DEFAULT_MASTER
     NETWORK_NAME = "webfluid"
@@ -21,6 +32,10 @@ class PeerConfig:
     PEERING_MIN_GROUPS = 2
     PEERING_METADATA_RETENTION_DAYS = 90
     PEERING_TRUSTED_REFERENCES = {}
+    PEERING_FALLBACK_AFTER = 150
+    PEERING_FALLBACK_COLLECT = 60
+    PEERING_FALLBACK_SEAL = 600
+    PEERING_FALLBACK_CANDIDATE = True
 
     PEERING_INACTIVE_HOURS = 1
     PEERING_LOAD_INTERVAL = 5
@@ -43,14 +58,4 @@ class PeerConfig:
 
 
 @register_config(10)
-class Config(MyConfig, PeerConfig):
-    APP_CONFIG = {
-        "title": "peering",
-        "version": "1.0.0",
-        "redoc_url": None,
-        "docs_url": None,
-        "openapi_url": None
-    }
-    APP_FRONTEND = {
-        "type": "none"
-    }
+class Config(MyConfig, DefaultConfig): pass

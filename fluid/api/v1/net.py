@@ -130,6 +130,29 @@ async def events_request(request: Request):
     return private(await ChainService.submit(NetworkService.parse(raw), key))
 
 
+async def clock_request(request: Request):
+    from wf_peering.api.utils import public
+    from fluid.services import LivenessService
+    return public({"tick": LivenessService.tick})
+
+
+@failures
+async def fallback_request(request: Request):
+    from fluid.exceptions import NetFailure
+    from fluid.services.fallback import FallbackService, MAX_OBJECTS
+    from fluid.utils.network import NetworkService
+    from wf_peering.protocol import network
+    raw = await request.body()
+    body, _, _ = await NetworkService.authenticate(request.headers.get("x-wf-net-auth"), "POST", request.url.path, raw)
+    data = NetworkService.parse(raw)
+    objects = data.get("objects")
+    if (set(data) != {"objects"} or not isinstance(objects, list) or not 0 < len(objects) <= MAX_OBJECTS
+            or any(not isinstance(obj, dict) or obj.get("t") not in network.RECORD_CONTEXTS for obj in objects)):
+        raise NetFailure("INVALID_BODY")
+    results = await FallbackService.receive(objects, body["by"])
+    return private({"results": results, "known": FallbackService.known()})
+
+
 @failures
 async def live_request(request: Request):
     from fluid.exceptions import NetFailure
@@ -224,6 +247,8 @@ ROUTES = (
     ("POST", "/net/attest", "120/minute", attest_request),
     ("POST", "/net/events", "240/minute", events_request),
     ("POST", "/net/rotate", "10/minute", rotate_request),
+    ("GET", "/net/clock", "120/minute", clock_request),
+    ("POST", "/net/fallback", "240/minute", fallback_request),
     ("POST", "/net/live", "240/minute", live_request),
     ("GET", "/net/receipts/{event}", "240/minute", receipt_request),
     ("GET", "/net/blocks", "120/minute", blocks_request)

@@ -16,7 +16,9 @@ SHORT = {
     network.POLICY_CONTEXT: "policy", network.APP_HEAD_CONTEXT: "app-head", network.SEEN_CONTEXT: "seen",
     network.ATTEST_CONTEXT: "attest", network.ROTATE_CONTEXT: "rotate", network.REVOKE_CONTEXT: "revoke",
     network.EVENT_CONTEXT: "event", network.BLOCK_CONTEXT: "block", network.WITNESS_CONTEXT: "witness",
-    network.OPERATOR_CONTEXT: "operator", network.POLICY_V2_CONTEXT: "policy", network.ATTEST_V2_CONTEXT: "attest"
+    network.OPERATOR_CONTEXT: "operator", network.POLICY_V2_CONTEXT: "policy", network.ATTEST_V2_CONTEXT: "attest",
+    network.POLICY_V3_CONTEXT: "policy", network.STATS_CONTEXT: "stats", network.FALLBACK_CONTEXT: "fallback",
+    network.INCIDENT_CONTEXT: "incident", network.BLOCK_V2_CONTEXT: "block"
 }
 STORED = tuple(SHORT)
 PAGE = 200
@@ -33,7 +35,9 @@ def _index(context: str, body: dict) -> tuple[str | None, int | None, str]:
     if context == network.ROTATE_CONTEXT: return body["app"], body["seq"], body["ts"]
     if context == network.REVOKE_CONTEXT: return body["subject"], None, body["ts"]
     if context == network.EVENT_CONTEXT: return body["app"], None, body["ts"]
-    if context in (network.BLOCK_CONTEXT, network.WITNESS_CONTEXT): return str(body["height"]), body["height"], body["ts"]
+    if context in network.BLOCK_CONTEXTS + (network.WITNESS_CONTEXT,):
+        return str(body["height"]), body["height"], body["ts"]
+    if context in network.RECORD_CONTEXTS: return body["round"]["anchor"], body["round"]["n"], body["ts"]
     if context == network.OPERATOR_CONTEXT: return body["by"], body["seq"], body["ts"]
     return None, None, network.now_ts()
 
@@ -58,6 +62,14 @@ class ObjectStore:
             if seq is not None: stmt = stmt.where(NetObject.seq == seq)
             result = await e.exec(stmt.order_by(NetObject.cursor))
             return [cls.load(row) for row in result.all()]
+
+    @classmethod
+    async def records(cls, since: str | None = None, limit: int = 512) -> list[dict]:
+        async with db.ensured_async_executor(model=NetObject) as e:
+            stmt = select(NetObject).where(NetObject.type.in_(("stats", "fallback", "incident")))
+            if since is not None: stmt = stmt.where(NetObject.ts >= since)
+            result = await e.exec(stmt.order_by(NetObject.ts.desc(), NetObject.cursor.desc()).limit(limit))
+            return [cls.load(row) for row in reversed(result.all())]
 
     @classmethod
     async def get(cls, oid: str) -> dict | None:
@@ -142,8 +154,15 @@ class ObjectStore:
         if context == network.GENESIS_CONTEXT:
             return None if network.object_id(obj) == network.object_id(genesis) else "NETWORK_MISMATCH"
         if context == network.JOIN_CONTEXT: return None
-        if context in network.POLICY_CONTEXTS + (network.REVOKE_CONTEXT, network.BLOCK_CONTEXT):
+        if context in network.POLICY_CONTEXTS + network.BLOCK_CONTEXTS + (network.REVOKE_CONTEXT,):
             return None if obj["key"] == primary["key"] else "ROLE_NOT_ALLOWED"
+        if context in network.RECORD_CONTEXTS:
+            if signer is None or signer.role != "master" or signer.key != obj["key"] \
+                    or not signer.active_at(body["ts"]):
+                return "ROLE_NOT_ALLOWED"
+            if context != network.INCIDENT_CONTEXT and signer.node == primary["node"]: return "ROLE_NOT_ALLOWED"
+            if context == network.STATS_CONTEXT and body["last"]["key"] != primary["key"]: return "ROLE_NOT_ALLOWED"
+            return None
         if context == network.MEMBER_CONTEXT:
             if signer is None or signer.role != "master" or signer.key != obj["key"]: return "ROLE_NOT_ALLOWED"
             return None if signer.active_at(body["admitted_at"]) else "ADMITTER_REVOKED"

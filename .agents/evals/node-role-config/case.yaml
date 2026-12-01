@@ -1,0 +1,12 @@
+schema_version: "1.1"
+name: node-role-config
+expected_outcome: |
+  Answerable from the node's SKILL, CONTRACT (Node roles and entry points) and README (Minimal
+  configurations, Live link and distribution). The keys are Python attributes of MyConfig in the
+  gitignored fluid/_my_config.py, never .ini entries. The secondary sets IS_MASTER = True,
+  JOIN_MASTER = "https://peers.example.org" and PEERING_PUBLIC_URL (LEGAL, optionally
+  PEERING_NETWORK_ANCHOR) and runs with app_configs/master.example.ini, which has EXT_EVENTS = 1 — a
+  master without it refuses to start (EVENTS_REQUIRED). The default peer sets only
+  JOIN_MASTER = "https://peers2.example.net", runs with app_configs/peer.example.ini (WF_PROCESSING =
+  0), serves only GET /api/health and GET /api/v1/status, and needs neither EXT_EVENTS nor an open
+  port because it connects outbound.

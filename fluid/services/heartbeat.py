@@ -15,15 +15,24 @@ class HeartbeatService:
     seq: int = 0
     last: dict | None = None
     received: float | None = None
+    fallback_last: dict | None = None
+    fallback_received: float | None = None
     _task: asyncio.Task | None = None
     _synced: float = 0.0
 
+    @staticmethod
+    def _recent(received: float | None, body: dict | None) -> bool:
+        interval = (body or {}).get("interval") or settings.net_interval
+        return received is not None and time.monotonic() - received <= 3 * interval + 2
+
     @classmethod
     def path(cls) -> str:
+        from .fallback import FallbackService
         if settings.is_master and cls._task is not None and not cls._task.done(): return "clock"
-        if cls.received is None: return "waiting"
-        interval = (cls.last or {}).get("interval") or settings.net_interval
-        return "ok" if time.monotonic() - cls.received <= 3 * interval + 2 else "primary-lost"
+        if FallbackService._ticker is not None and not FallbackService._ticker.done(): return "fallback-clock"
+        if cls.received is None and cls.fallback_received is None: return "waiting"
+        if cls._recent(cls.received, cls.last): return "ok"
+        return "fallback" if cls._recent(cls.fallback_received, cls.fallback_last) else "primary-lost"
 
     @staticmethod
     async def height() -> int:
@@ -54,19 +63,48 @@ class HeartbeatService:
 
     @classmethod
     async def on_tick(cls, msg: dict, body: dict):
-        from .live import LiveService
         if settings.is_master:
+            from .fallback import FallbackService
             from .liveness import LivenessService
-            primary = body["by"] == IdentityService.node_id()
-            members = await ObjectStore.membership() if primary else None
+            own = body["by"] == IdentityService.node_id()
+            members = await ObjectStore.membership() if own else None
             if not await LivenessService.observe_tick(msg, body, members): return
+            await FallbackService.primary_tick(msg)
         elif cls.last is not None and cls.last["boot"] == body["boot"] and cls.last["seq"] >= body["seq"]: return
         cls.last, cls.received = body, time.monotonic()
+        await cls.acknowledge(msg, body)
+
+    @classmethod
+    async def on_fallback_tick(cls, msg: dict, body: dict) -> bool:
+        known = cls.fallback_last
+        if known is not None and known["by"] == body["by"] and known["boot"] == body["boot"] \
+                and known["seq"] >= body["seq"]:
+            return False
+        if settings.is_master:
+            from .fallback import FallbackService
+            from .liveness import LivenessService
+            if not await FallbackService.fallback_tick(msg): return False
+            own = body["by"] == IdentityService.node_id()
+            members = await ObjectStore.membership() if own else None
+            await LivenessService.observe_tick(msg, body, members)
+        else:
+            claim = await ObjectStore.get(body["claim"])
+            if claim is None or claim["t"] != network.FALLBACK_CONTEXT or claim["body"]["by"] != body["by"] \
+                    or claim["body"]["round"] != body["round"]:
+                return False
+            if cls._recent(cls.received, cls.last): return False
+        cls.fallback_last, cls.fallback_received = body, time.monotonic()
+        await cls.acknowledge(msg, body)
+        return True
+
+    @classmethod
+    async def acknowledge(cls, msg: dict, body: dict):
+        from .live import LiveService
         binding = await BindingService.get()
-        genesis = binding["genesis"]["body"]["primary"]
-        upstream = None if genesis["node"] == IdentityService.node_id() else (binding.get("entry") or {}).get("node")
+        clock = body["by"]
+        upstream = None if clock == IdentityService.node_id() else (binding.get("entry") or {}).get("node")
         ack = live.sign(IdentityService.signer, live.ACK_CONTEXT, {
-            "net": binding["net"], "to": live.MASTERS if settings.is_master else genesis["node"],
+            "net": binding["net"], "to": live.MASTERS if settings.is_master else clock,
             "tick": network.object_id(msg), "seq": body["seq"], "role": settings.role, "upstream": upstream,
             "state": await cls.state(), "ts": Clock.ts()
         })

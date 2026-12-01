@@ -1,0 +1,11 @@
+schema_version: "1.1"
+name: live-message-plan
+expected_outcome: |
+  The node's rules 1 and 7 plus the extension's rules 7-9. A live message is shared behaviour, so its
+  context is defined in the wf-peering extension's wf_peering.protocol.live, never in
+  network.TYPES, and the extension's PROTOCOL.md (Live link) and vectors/live.json change with it
+  (python -m wf_peering.vectors.build), recorded in the extension's CHANGELOG.md and CONTRACT.md. In
+  the node it travels through the existing queries peering:live:hello / peering:live:send and
+  LiveService.accept (signature, network, membership, role, target, freshness, dedup, hop limit) —
+  no new public event or query — and relays forward it unchanged. The node adopts the extension's
+  changelog entry in the same release.

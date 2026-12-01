@@ -308,6 +308,11 @@ class AppRegistry:
                         consistency.append({ "first": seq, "second": len(leaves), "first_root": root(leaves[:seq]),
                                              "second_root": root(leaves), "proof": consistency_proof(seq, leaves) })
         signers = { item["body"]["by"] for item in chosen } | { member.admitted_by } if member else set()
+        records = await ObjectStore.records()
+        record_ids = {network.object_id(record) for record in records}
+        seals = [block for block in await ObjectStore.objects(network.BLOCK_CONTEXT)
+                 if record_ids.intersection(block["body"].get("records", []))] if records else []
+        signers.update(record["body"]["by"] for record in records)
         chain = []
         seen = set()
         for node in sorted(node for node in signers if node):
@@ -339,7 +344,7 @@ class AppRegistry:
                                                                                              app) },
             "head": latest, "heads": [item for item in extra if item is not latest], "consistency": consistency,
             "attestations": chosen, "sightings": list(newest_seen.values()), "conflicts": conflicts,
-            "operators": declarations,
+            "operators": declarations, "fallback": records, "seals": seals,
             "generated_at": Clock.ts()
         }
 

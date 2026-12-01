@@ -56,7 +56,11 @@ class LiveService:
             cls.count("duplicate")
             return "duplicate", None
         body, problem = await cls.verify(msg)
-        if problem: return cls.refuse(problem), None
+        if problem:
+            if problem == "ROLE_NOT_ALLOWED" and isinstance(msg, dict) and msg.get("t") in network.PRIMARY_CONTEXTS:
+                from .fallback import FallbackService
+                await FallbackService.foreign(msg)
+            return cls.refuse(problem), None
         if origin.kind in ("down", "http") and body["by"] != origin.node and origin.role != "master":
             return cls.refuse("RELAY_NOT_ALLOWED"), None
         if origin.kind == "up" and msg["t"] == live.HELLO_CONTEXT: return cls.refuse("UNEXPECTED_TYPE"), None
@@ -65,9 +69,10 @@ class LiveService:
             return "duplicate", body
         if origin.kind == "down" and body["by"] != origin.node: cls.routes[body["by"]] = origin.node
         cls.count("accepted")
-        try: await cls.deliver(msg, body, origin)
+        accepted = False
+        try: accepted = await cls.deliver(msg, body, origin)
         except Exception as exc: log_factory.exception(exc, f"[peering] Handling {msg['t']} failed.")
-        cls.forward(msg, body, hops + 1, origin)
+        cls.forward(msg, body, hops + 1, origin, accepted)
         return "accepted", body
 
     @classmethod
@@ -81,9 +86,12 @@ class LiveService:
         return status
 
     @classmethod
-    async def deliver(cls, msg: dict, body: dict, origin: Origin):
+    async def deliver(cls, msg: dict, body: dict, origin: Origin) -> bool:
         own, context = IdentityService.node_id(), msg["t"]
         mine = live.delivered_to(body, own, settings.role)
+        if context == live.FALLBACK_TICK_CONTEXT:
+            from .heartbeat import HeartbeatService
+            return await HeartbeatService.on_fallback_tick(msg, body)
         if context == live.TICK_CONTEXT:
             from .heartbeat import HeartbeatService
             await HeartbeatService.on_tick(msg, body)
@@ -102,16 +110,19 @@ class LiveService:
         elif context == live.RESULT_CONTEXT and mine:
             from .blocks import BlockWorkService
             BlockWorkService.result(msg, body)
+        return True
 
     @classmethod
-    def forward(cls, msg: dict, body: dict, hops: int, origin: Origin):
+    def forward(cls, msg: dict, body: dict, hops: int, origin: Origin, accepted: bool = True):
         from .public_events import PublicEventService
         from ..master.hub import EventHubService
         own, target = IdentityService.node_id(), body["to"]
         exclude = origin.node if origin.kind == "down" else None
         upward = origin.kind != "up"
         if target == live.EVERYONE:
-            if origin.kind in ("up", "self"): EventHubService.broadcast(msg, hops, None, exclude)
+            if msg["t"] == live.FALLBACK_TICK_CONTEXT:
+                EventHubService.broadcast(msg, hops, None if accepted else ("master",), exclude)
+            elif origin.kind in ("up", "self"): EventHubService.broadcast(msg, hops, None, exclude)
             return
         if target == live.MASTERS:
             EventHubService.broadcast(msg, hops, ("master",), exclude)
@@ -132,7 +143,13 @@ class LiveService:
     async def store(cls, obj, origin: Origin) -> tuple[str | None, str]:
         source = f"live:{origin.node}" if origin.node else "live"
         oid, status = await ObjectStore.put(obj, source)
-        if status == "stored" and isinstance(obj, dict) and obj.get("t") == network.BLOCK_CONTEXT \
+        if status == "ROLE_NOT_ALLOWED" and isinstance(obj, dict) and obj.get("t") in network.PRIMARY_CONTEXTS:
+            from .fallback import FallbackService
+            await FallbackService.foreign(obj)
+        elif status == "stored" and obj.get("t") in network.RECORD_CONTEXTS:
+            from .fallback import FallbackService
+            await FallbackService.receive([obj], origin.node)
+        if status == "stored" and isinstance(obj, dict) and obj.get("t") in network.BLOCK_CONTEXTS \
                 and settings.is_master:
             cls.schedule_witness()
         return oid, status
@@ -151,7 +168,8 @@ class LiveService:
     @classmethod
     def stored(cls, obj: dict, source: str):
         synced = source.startswith("master:") and isinstance(obj, dict) and obj.get("t") in network.POLICY_CONTEXTS
-        if not (source == "self" or source.startswith("live") or synced): return
+        posted = source.startswith("fallback") and isinstance(obj, dict) and obj.get("t") in network.RECORD_CONTEXTS
+        if not (source == "self" or source.startswith("live") or synced or posted): return
         from .public_events import PublicEventService
         from ..master.hub import EventHubService
         sender = source.split(":", 1)[1] if ":" in source else None

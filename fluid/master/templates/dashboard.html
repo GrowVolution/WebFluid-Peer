@@ -61,6 +61,27 @@
         <dt>{{ _("NET_NET_CONFLICTS") }}</dt><dd>{{ trust.conflicts }}</dd>
     </dl>
 </section>
+<section class="card" aria-labelledby="resilience-heading">
+    <h2 id="resilience-heading">{{ _("NET_RES_HEADING") }}</h2>
+    <p class="muted">{{ _("NET_RES_INTRO") }}</p>
+    {% set res = status.resilience %}{% set local = (status.live or {}).fallback %}{% set announced = (status.policy or {}).fallback %}
+    <dl class="kv" id="resilience">
+        <dt>{{ _("NET_RES_STATUS") }}</dt><dd data-status="{{ res.status if res else "unknown" }}">{{ _("NET_RES_STATUS_" ~ ((res.status if res else "unknown") | upper)) }}</dd>
+        <dt>{{ _("NET_RES_SETTINGS") }}</dt><dd>{% if announced %}{{ _("NET_RES_SETTINGS_VALUE", after=announced.after, collect=announced.collect, seal=announced.seal) }}{% else %}{{ _("NET_RES_SETTINGS_NONE") }}{% endif %}</dd>
+        {% if local and local.enabled %}<dt>{{ _("NET_RES_LOCAL") }}</dt><dd data-state="{{ local.outage.state }}">{{ _("NET_RES_STATE_" ~ (local.outage.state | upper)) }}{% if local.outage.round %} · {{ _("NET_RES_ROUND", round=local.outage.round) }}{% endif %}{% if local.ticking %} · {{ _("NET_RES_TICKING") }}{% endif %}{% if not local.candidate %} · {{ _("NET_RES_NO_CANDIDATE") }}{% endif %}</dd>{% endif %}
+        {% if res and res.outages %}
+        <dt>{{ _("NET_RES_OUTAGES") }}</dt><dd>{{ res.outages }}</dd>
+        <dt>{{ _("NET_RES_LAST_TICK") }}</dt><dd>{{ res.primary.last_tick.ts }} · #{{ res.primary.last_tick.seq }}</dd>
+        <dt>{{ _("NET_RES_RETURNED") }}</dt><dd>{{ res.primary.returned_at or "–" }}</dd>
+        <dt>{{ _("NET_RES_FALLBACK") }}</dt><dd>{% if res.fallback %}<code>{{ res.fallback.node }}</code>{% if res.fallback.operator %} · {{ res.fallback.operator.name }}{% endif %} · {{ _("NET_RES_ROUND", round=res.fallback.round) }} · {{ res.fallback.since }} – {{ res.fallback.until or "…" }} · <code>{{ res.fallback.end }}</code>{% if res.fallback.rejected %} · {{ _("NET_RES_REJECTED", at=res.fallback.rejected_at) }}{% endif %}{% else %}–{% endif %}</dd>
+        <dt>{{ _("NET_RES_DEVIATIONS") }}</dt><dd>{% for item in res.deviations %}<code>{{ item.reason }}</code> · <code>{{ item.by }}</code> · {{ item.detected_at }}{% if not item.proven %} · {{ _("NET_RES_UNPROVEN") }}{% endif %}{% if not loop.last %}<br>{% endif %}{% else %}–{% endfor %}</dd>
+        <dt>{{ _("NET_RES_SECONDARIES") }}</dt><dd>{% set seen = res.secondaries_at_outage %}{{ _("NET_RES_SECONDARIES_VALUE", participants=seen.participants, roster=seen.roster, declared=seen.declared, recognised=seen.recognised) }}</dd>
+        <dt>{{ _("NET_RES_CHANGED") }}</dt><dd>{% if res.config_changed_after_return %}{{ res.changes | join(", ") }}{% else %}{{ _("NET_RES_NO") }}{% endif %}</dd>
+        <dt>{{ _("NET_RES_SEALED") }}</dt><dd>{{ _("NET_RES_YES") if res.sealed else _("NET_RES_NO") }}{% if res.withheld %} · <code>RECORDS_WITHHELD</code>{% endif %}</dd>
+        <dt>{{ _("NET_RES_FLAGS") }}</dt><dd>{% for flag in res.flags %}<code>{{ flag }}</code>{% if not loop.last %} · {% endif %}{% else %}–{% endfor %}</dd>
+        {% endif %}
+    </dl>
+</section>
 <section class="card" aria-labelledby="masters-heading">
     <h2 id="masters-heading">{{ _("NET_MASTERS_HEADING") }}</h2>
     <p class="muted">{{ _("NET_MASTERS_INTRO") }}</p>

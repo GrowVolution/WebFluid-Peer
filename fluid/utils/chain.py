@@ -11,6 +11,7 @@ from .clock import Clock
 from .store import ObjectStore
 
 MAX_EVENTS = 256
+MAX_RECORDS = 64
 
 
 class ChainService:
@@ -50,7 +51,11 @@ class ChainService:
             for app in apps:
                 found = await ObjectStore.app_keys(app)
                 keys[app] = found.keys if found else None
-            body, problem = chain.check_block(block, net, primary, state, events, keys.get)
+            records = {}
+            for identifier in block["body"].get("records") or []:
+                item = await ObjectStore.get(identifier)
+                if item is not None: records[identifier] = item
+            body, problem = chain.check_block(block, net, primary, state, events, keys.get, records)
             if problem:
                 conflicts.append({ "kind": "block-invalid", "height": height, "reason": problem,
                                    "objects": [network.object_id(block)] })
@@ -138,8 +143,18 @@ class ChainService:
                     continue
                 if key is not None: keys.add(key)
                 chosen.append(item)
-        if not chosen: return None
-        return { "net": net, "height": state.height + 1, "prev": state.head or network.ZERO, "events": chosen }
+            records = await cls.pending_records(state)
+        if not chosen and not records: return None
+        return { "net": net, "height": state.height + 1, "prev": state.head or network.ZERO, "events": chosen,
+                 "records": records }
+
+    @staticmethod
+    async def pending_records(state: chain.ChainState) -> list[str]:
+        pending = []
+        for item in await ObjectStore.records():
+            identifier = network.object_id(item)
+            if identifier not in state.records: pending.append(identifier)
+        return sorted(pending)[:MAX_RECORDS]
 
     @staticmethod
     async def reject(identifier: str, reason: str, conflicting: str | None = None):
@@ -173,16 +188,18 @@ class ChainService:
                 if key is not None: keys.add(key)
                 chosen.append(identifier)
                 events[identifier] = item
-            if not chosen: return None
-            block = network.sign(IdentityService.signer, network.BLOCK_CONTEXT, {
-                "net": net, "height": state.height + 1, "prev": state.head or network.ZERO,
-                "root": chain.block_root(chosen), "events": chosen, "ts": Clock.ts()
-            })
+            records = [identifier for identifier in candidate.get("records") or [] if identifier not in state.records]
+            if not chosen and not records: return None
+            body = { "net": net, "height": state.height + 1, "prev": state.head or network.ZERO,
+                     "root": chain.block_root(chosen), "events": chosen, "ts": Clock.ts() }
+            if records: body["records"] = sorted(records)
+            block = network.sign(IdentityService.signer, network.BLOCK_V2_CONTEXT if records else network.BLOCK_CONTEXT,
+                                 body)
             oid, status = await ObjectStore.put(block, "self")
             if status != "stored": return None
             await cls.applied(block, events)
         await JournalService.append("peering:block", { "height": block["body"]["height"], "events": len(chosen),
-                                                      "block": oid })
+                                                      "records": len(records), "block": oid })
         return block
 
     @classmethod

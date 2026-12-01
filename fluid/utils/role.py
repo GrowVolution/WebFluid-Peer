@@ -43,8 +43,9 @@ class NetRole(NodeRole):
         await self.heartbeat()
 
     async def heartbeat(self) -> None:
-        from ..services import BlockWorkService, CapacityService, HeartbeatService, PublicEventService
+        from ..services import BlockWorkService, CapacityService, FallbackService, HeartbeatService, PublicEventService
         from .network import NetworkService
+        await FallbackService.ensure()
         PublicEventService.ensure()
         CapacityService.ensure()
         if self.topology.role == "master" and await NetworkService.is_primary():
@@ -52,7 +53,8 @@ class NetRole(NodeRole):
             BlockWorkService.ensure()
 
     async def stop(self) -> None:
-        from ..services import BlockWorkService, CapacityService, HeartbeatService, PublicEventService
+        from ..services import BlockWorkService, CapacityService, FallbackService, HeartbeatService, PublicEventService
+        await FallbackService.stop()
         await PublicEventService.stop()
         await HeartbeatService.stop()
         await BlockWorkService.stop()
@@ -69,7 +71,8 @@ class NetRole(NodeRole):
 
     async def status(self) -> dict:
         from ..master.hub import EventHubService
-        from ..services import BlockWorkService, CapacityService, LivenessService, PublicEventService, SpreadService
+        from ..services import BlockWorkService, CapacityService, FallbackService, LivenessService, PublicEventService, \
+            SpreadService
         binding = await BindingService.get()
         location = LocationService.snapshot()
         if self.topology.role != "master": location = { "known": location["location"] is not None,
@@ -79,7 +82,8 @@ class NetRole(NodeRole):
             from ..services import HeartbeatService
             live["height"] = await HeartbeatService.height()
         if self.topology.role == "master":
-            live.update(hub=EventHubService.snapshot(), liveness=LivenessService.snapshot(),
+            live.update(fallback=FallbackService.snapshot(), hub=EventHubService.snapshot(),
+                        liveness=LivenessService.snapshot(),
                         capacity=CapacityService.snapshot(), work=BlockWorkService.snapshot(),
                         redirects=SpreadService.decisions[-10:])
         return {
